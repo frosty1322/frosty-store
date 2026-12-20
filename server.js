@@ -365,7 +365,7 @@ app.get('/api/admin/stats', adminOnly, (_req, res) => {
 
 
 app.get('/api/admin/products',adminOnly,(_req,res)=>{
-  const rows=db.prepare(`SELECT p.id,p.name,p.category AS cat,p.price_cents,p.icon,p.description AS desc,p.stock,p.active,
+  const rows=db.prepare(`SELECT p.id,p.name,p.category AS cat,p.price_cents,p.icon,p.description AS "desc",p.stock,p.active,
     COALESCE(SUM(CASE WHEN d.status='available' THEN 1 ELSE 0 END),0) AS available_codes,
     COALESCE(SUM(CASE WHEN d.status='reserved' THEN 1 ELSE 0 END),0) AS reserved_codes,
     COALESCE(SUM(CASE WHEN d.status='delivered' THEN 1 ELSE 0 END),0) AS delivered_codes
