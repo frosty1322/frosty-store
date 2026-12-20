@@ -27,6 +27,16 @@ db.prepare("UPDATE products SET active=0 WHERE name IN (?,?,?,?,?,?)").run(
   'Key Steam Aleatória','Key Steam Aleatória • Surpresa','Key Steam Aleatória • Premium',
   'Conta Blox Fruits • Exemplo','Conta Blox Fruits • Especial','Key Steam Aleatória • Deluxe'
 );
+
+// Migração única: os produtos já cadastrados antes do destaque automático também entram na seção.
+// O marcador impede que a preferência manual do administrador seja sobrescrita em reinicializações futuras.
+const existingFeaturedSetup = db.transaction(() => {
+  const applied = db.prepare("SELECT name FROM app_migrations WHERE name='existing_products_featured_v1'").get();
+  if (applied) return;
+  db.prepare('UPDATE products SET featured=1 WHERE active=1').run();
+  db.prepare("INSERT INTO app_migrations(name) VALUES('existing_products_featured_v1')").run();
+});
+existingFeaturedSetup();
 db.prepare("UPDATE products SET stock=(SELECT COUNT(*) FROM digital_inventory WHERE product_id=products.id AND status='available')").run();
 
 app.disable('x-powered-by');
