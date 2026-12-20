@@ -707,9 +707,9 @@ function releaseReservedOrder(orderId, status) {
   release();
 }
 
-// Corte único do provedor antigo: pedidos pendentes são cancelados e suas reservas liberadas.
+// Corte único: pedidos pendentes sem cobrança vinculada são cancelados e suas reservas liberadas. Cobranças antigas com ID são preservadas para conferência manual.
 if (!db.prepare("SELECT name FROM app_migrations WHERE name='abacatepay_cutover_v1'").get()) {
-  const pendingOrders = db.prepare("SELECT id FROM orders WHERE status='pending'").all();
+  const pendingOrders = db.prepare("SELECT id FROM orders WHERE status='pending' AND payment_id IS NULL").all();
   for (const pending of pendingOrders) releaseReservedOrder(pending.id, 'cancelled');
   db.prepare("INSERT INTO app_migrations(name) VALUES('abacatepay_cutover_v1')").run();
 }
