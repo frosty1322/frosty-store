@@ -118,7 +118,11 @@ async function loadServerCatalog(){
   try{
     const response=await fetch('/api/products',{cache:'no-store'});
     if(!response.ok)throw new Error('HTTP '+response.status);
-    products=await response.json();
+    const payload=await response.json();
+    if(!Array.isArray(payload))throw new Error('Resposta inválida do catálogo.');
+    // PostgreSQL BIGINT chega pelo driver como texto; a interface usa IDs numéricos.
+    products=payload.map(item=>({...item,id:Number(item.id),stock:Number(item.stock)||0,price:Number(item.price),base_price:Number(item.base_price??item.price)}));
+    if(products.some(item=>!Number.isSafeInteger(item.id)||item.id<1))throw new Error('O catálogo retornou um ID inválido.');
     catalogLoaded=true;
     renderProducts();
     updateCart();
@@ -147,7 +151,7 @@ function toggleFavorite(id){favorites=favorites.includes(id)?favorites.filter(x=
 
 function addCart(id){let p=products.find(x=>x.id===id);if(!p||p.stock<1)return;let line=cart.find(x=>x.id===id);if(line){if(line.qty>=p.stock){alert('Quantidade máxima disponível em estoque.');return}line.qty++}else cart.push({id,qty:1});saveCart();updateCart()}
 function updateCart(){
- cart=cart.filter(x=>products.some(p=>p.id===x.id));saveCart();
+ cart=cart.map(item=>({...item,id:Number(item.id),qty:Number(item.qty)})).filter(item=>Number.isSafeInteger(item.id)&&Number.isSafeInteger(item.qty)&&item.qty>0&&products.some(p=>p.id===item.id));saveCart();
  document.getElementById('cartCount').textContent=cart.reduce((a,x)=>a+x.qty,0);
  document.getElementById('cartItems').innerHTML=cart.length?cart.map(x=>{let p=products.find(y=>y.id===x.id);return `<div class="cartline"><span>${escapeReviewText(p.name)}<br><small class="muted">${money(p.price)} × ${x.qty}</small></span><span><b>${money(p.price*x.qty)}</b><br><button class="btn small" onclick="removeCart(${p.id})">Remover</button></span></div>`}).join(''):'<p class="muted">Seu carrinho está vazio.</p>';
  document.getElementById('cartTotal').textContent=money(cart.reduce((a,x)=>a+products.find(p=>p.id===x.id).price*x.qty,0));
@@ -344,9 +348,18 @@ async function loadAdminAudit(){
 function updateAdminStats(){document.getElementById('adminProductCount').textContent=products.length;document.getElementById('adminStockCount').textContent=products.reduce((n,p)=>n+(Number(p.stock)||0),0);document.getElementById('adminStockValue').textContent=money(products.reduce((n,p)=>n+(Number(p.stock)||0)*(Number(p.price)||0),0))}
 async function addProduct(){
  const name=document.getElementById('newName').value.trim(),cat=document.getElementById('newCat').value,price=Number(document.getElementById('newPrice').value),stock=Number(document.getElementById('newStock').value),icon=document.getElementById('newIcon').value.trim()||(cat==='Steam'?'🎲':'🍈'),desc=document.getElementById('newDesc').value.trim();
- if(!name||!Number.isFinite(price)||price<5||price>100||stock!==0){alert('Informe nome e preço entre R$ 5 e R$ 100. Crie o produto com estoque zero e adicione os códigos digitais depois.');return}
- try{await adminRequest('/api/admin/products',{method:'POST',body:JSON.stringify({name,cat,price,stock,icon,desc})});await loadServerCatalog();refreshAdminList();alert('Produto cadastrado no servidor.');}
- catch(e){alert(e.message)}
+ if(!name||!Number.isFinite(price)||price<5||price>100||stock!==0){alert('Informe nome e preço entre R$ 5 e R$ 100. O estoque digital é adicionado com os códigos do produto.');return}
+ try{
+  const created=await adminRequest('/api/admin/products',{method:'POST',body:JSON.stringify({name,cat,price,stock,icon,desc})});
+  await loadServerCatalog();
+  refreshAdminList();
+  const productId=Number(created?.id);
+  if(Number.isSafeInteger(productId)&&productId>0&&confirm('Produto cadastrado. Deseja adicionar agora os códigos digitais para liberar a compra? Cole um código por linha.')){
+    await addDigitalItems(productId);
+  }else{
+    alert('Produto cadastrado. Ele aparecerá no catálogo, mas só poderá ser comprado depois que houver códigos digitais disponíveis no estoque.');
+  }
+ }catch(e){alert(e.message)}
 }
 function refreshAdminList(){
  const q=(document.getElementById('adminSearch')?.value||'').toLowerCase(),list=products.filter(p=>p.name.toLowerCase().includes(q));
@@ -374,7 +387,7 @@ async function manageProductOffer(id){const p=products.find(x=>x.id===id);if(!p)
  const expiry=prompt('Data e hora de validade (ex.: 2027-01-15T23:59):');if(!expiry)return;
  try{await adminRequest('/api/admin/products/'+id+'/offer',{method:'PATCH',body:JSON.stringify({price,expires_at:new Date(expiry).toISOString()})});await loadServerCatalog();refreshAdminList();alert('Oferta cadastrada com validade.')}catch(e){alert(e.message)}
 }
-async function addDigitalItems(id){const raw=prompt('Cole os códigos/keys deste produto, um por linha. Eles serão armazenados somente no banco privado do servidor:');if(raw===null)return;const items=raw.split(/\\r?\\n/).map(x=>x.trim()).filter(Boolean);if(!items.length)return alert('Nenhum código informado.');try{const result=await adminRequest('/api/admin/products/'+id+'/digital-items',{method:'POST',body:JSON.stringify({items})});await loadServerCatalog();refreshAdminList();alert('Códigos cadastrados: '+result.added+'. Disponíveis: '+result.available+'.')}catch(e){alert(e.message)}}
+async function addDigitalItems(id){const raw=prompt('Cole os códigos/keys deste produto, um por linha. Eles serão armazenados somente no banco privado do servidor:');if(raw===null)return;const items=raw.split(/\r?\n/).map(x=>x.trim()).filter(Boolean);if(!items.length)return alert('Nenhum código informado.');try{const result=await adminRequest('/api/admin/products/'+id+'/digital-items',{method:'POST',body:JSON.stringify({items})});await loadServerCatalog();refreshAdminList();alert('Códigos cadastrados: '+result.added+'. Disponíveis: '+result.available+'.')}catch(e){alert(e.message)}}
 async function adjustStock(id){return viewInventory(id)}
 async function deleteProduct(id){if(!confirm('Desativar este produto no catálogo do servidor?'))return;try{await adminRequest('/api/admin/products/'+id,{method:'DELETE'});await loadServerCatalog();refreshAdminList()}catch(e){alert(e.message)}}
 function exportCatalog(){const blob=new Blob([JSON.stringify(products,null,2)],{type:'application/json'}),url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download='frost-store-catalogo.json';a.click();URL.revokeObjectURL(url)}
