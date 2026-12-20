@@ -133,7 +133,6 @@ app.use((req, res, next) => {
   res.setHeader('X-Frame-Options', 'DENY');
   res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
   res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
-  res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
   if (req.secure) res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
   next();
 });
@@ -191,8 +190,9 @@ function setSession(res,userId){
 const cents = value => Math.round(Number(value) * 100);
 const money = value => (value / 100).toFixed(2);
 app.post('/api/admin/login',rateLimit('admin-login',5,15*60*1000),(req,res)=>{
+  res.set('Cache-Control','no-store');
   const secret=process.env.FROST_ADMIN_TOKEN;
-  if(!secret)return res.status(503).json({error:'ADMIN_NOT_CONFIGURED'});
+  if(!secret || secret.length < 32)return res.status(503).json({error:'ADMIN_TOKEN_TOO_WEAK',message:'Configure um token administrativo aleatório com pelo menos 32 caracteres.'});
   const supplied=String(req.body?.password||'');
   const a=Buffer.from(supplied),b=Buffer.from(secret);
   if(a.length!==b.length||!crypto.timingSafeEqual(a,b))return res.sendStatus(401);
@@ -200,8 +200,9 @@ app.post('/api/admin/login',rateLimit('admin-login',5,15*60*1000),(req,res)=>{
 });
 
 const adminOnly = (req, res, next) => {
+  res.set('Cache-Control','no-store');
   const secret = process.env.FROST_ADMIN_TOKEN;
-  if (!secret) return res.status(503).json({ error: 'ADMIN_NOT_CONFIGURED' });
+  if (!secret || secret.length < 32) return res.status(503).json({ error: 'ADMIN_TOKEN_TOO_WEAK', message: 'Configure um token administrativo aleatório com pelo menos 32 caracteres.' });
   const supplied = req.get('authorization') || '';
   const expected = 'Bearer ' + secret;
   const a = Buffer.from(supplied);
