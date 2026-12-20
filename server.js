@@ -43,6 +43,14 @@ db.exec(`
     quantity INTEGER NOT NULL CHECK(quantity > 0)
   );
   CREATE INDEX IF NOT EXISTS idx_orders_status ON orders(status);
+  CREATE TABLE IF NOT EXISTS digital_inventory (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    product_id INTEGER NOT NULL REFERENCES products(id),
+    secret TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'available' CHECK(status IN ('available','reserved','delivered')),
+    order_id TEXT REFERENCES orders(id),
+    UNIQUE(product_id, secret)
+  );
 `);
 
 const orderColumns = db.prepare('PRAGMA table_info(orders)').all().map(c => c.name);
@@ -136,6 +144,20 @@ app.patch('/api/admin/products/:id', adminOnly, (req, res) => {
   res.json({ ok: true });
 });
 
+app.post('/api/admin/products/:id/digital-items',adminOnly,(req,res)=>{
+  const productId=Number(req.params.id);
+  if(!db.prepare('SELECT id FROM products WHERE id=? AND active=1').get(productId))return res.sendStatus(404);
+  const items=req.body?.items;
+  if(!Array.isArray(items)||items.length<1||items.length>100||!items.every(v=>typeof v==='string'&&v.trim().length>=4&&v.trim().length<=500))return res.status(400).json({error:'INVALID_DIGITAL_ITEMS'});
+  try{
+    const add=db.prepare('INSERT INTO digital_inventory(product_id,secret) VALUES(?,?)');
+    const tx=db.transaction(values=>values.forEach(v=>add.run(productId,v.trim())));
+    tx(items);
+    const available=db.prepare("SELECT COUNT(*) AS n FROM digital_inventory WHERE product_id=? AND status='available'").get(productId).n;
+    db.prepare('UPDATE products SET stock=? WHERE id=?').run(available,productId);
+    res.status(201).json({added:items.length,available});
+  }catch(_err){res.status(409).json({error:'DUPLICATE_OR_INVALID_ITEM'});}
+});
 app.delete('/api/admin/products/:id', adminOnly, (req, res) => {
   db.prepare('UPDATE products SET active=0 WHERE id=?').run(Number(req.params.id));
   res.sendStatus(204);
