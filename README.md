@@ -56,7 +56,7 @@ Loja gamer em desenvolvimento. O backend usa Node.js, Express e SQLite para cat�
 ## Variáveis privadas
 
 - `FROST_ADMIN_TOKEN`: token aleatório e privado do painel, com pelo menos 32 caracteres; tokens menores são recusados pelo backend.
-- `ABACATEPAY_API_KEY`: chave de API de teste do AbacatePay (deve começar com `TEST-`).
+- `ABACATEPAY_API_KEY`: chave de API de teste do AbacatePay (deve começar com `abc_dev_`).
 - `ABACATEPAY_WEBHOOK_SECRET`: segredo de assinatura dos Webhooks.
 - `ABACATEPAY_WEBHOOK_URL`: URL pública HTTPS do webhook, exatamente `/api/abacatepay/webhook`.
 - `ABACATEPAY_ENVIRONMENT`: deve ser `sandbox`; o backend bloqueia tokens de produção e pagamentos reais nesta etapa.
@@ -83,7 +83,7 @@ A conta de vendedor e credenciais de produção devem ser configuradas por um re
 
 ## Configuração de Sandbox
 
-No Render, configure `ABACATEPAY_ENVIRONMENT=sandbox`, um chave de API de teste que comece com `TEST-`, o segredo do Webhook e `ABACATEPAY_WEBHOOK_URL=https://frosty-store-7ij7.onrender.com/api/abacatepay/webhook`. O endpoint `/api/health` mostra apenas indicadores booleanos, sem revelar credenciais. O backend recusa configuração incompleta, token que não seja de teste e notificações marcadas como pagamento real.
+No Render, configure `ABACATEPAY_ENVIRONMENT=sandbox`, uma chave de API de teste que comece com `abc_dev_`, o segredo do Webhook e `ABACATEPAY_WEBHOOK_URL=https://frosty-store-7ij7.onrender.com/api/abacatepay/webhook`. O endpoint `/api/health` mostra apenas indicadores booleanos, sem revelar credenciais. O backend recusa configuração incompleta, chave que não seja de teste e notificações marcadas como pagamento real.
 
 ## Antes de produção
 
