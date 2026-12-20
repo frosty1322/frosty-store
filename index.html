@@ -124,7 +124,7 @@ async function pollOrderStatus(){
   const response=await fetch('/api/orders/'+encodeURIComponent(activeOrder.id)+'/status',{cache:'no-store'});
   const data=await response.json();
   if(data.status==='paid'){
-   const delivery=await fetch('/api/orders/'+encodeURIComponent(activeOrder.id)+'/delivery?token='+encodeURIComponent(activeOrder.token),{cache:'no-store'});
+   const delivery=await fetch('/api/orders/'+encodeURIComponent(activeOrder.id)+'/delivery',{headers:{'X-Order-Token':activeOrder.token},cache:'no-store'});
    const payload=await delivery.json();
    if(delivery.ok&&payload.items){
     document.getElementById('checkoutStatus').textContent='Pagamento confirmado! Entrega liberada:';
