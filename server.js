@@ -229,8 +229,16 @@ function paymentConfiguration() {
   if (!webhookSecretConfigured) missing.push('ABACATEPAY_WEBHOOK_SECRET: configure o segredo do webhook (mínimo de 32 caracteres).');
   if (!validWebhook) missing.push('ABACATEPAY_WEBHOOK_URL: configure a URL HTTPS pública terminada em /api/abacatepay/webhook.');
 
+  // Criar um QR Pix depende da chave Sandbox e da permissão TRANSPARENT:CREATE.
+  // O segredo do webhook é necessário para notificações; não deve bloquear a criação
+  // da cobrança, pois o status também pode ser consultado pela API transparente.
+  const pixReady = sandboxMode && Boolean(token);
+  const webhookReady = pixReady && webhookSecretConfigured && validWebhook;
+
   return {
-    ready: sandboxMode && webhookSecretConfigured && validWebhook,
+    ready: pixReady,
+    pixReady,
+    webhookReady,
     environment: sandboxMode ? 'sandbox' : 'blocked',
     apiKeyConfigured: Boolean(token),
     sandboxKey,
@@ -257,14 +265,17 @@ app.get('/api/health', (_req, res) => {
     admin_token_configured: Boolean(process.env.FROST_ADMIN_TOKEN && process.env.FROST_ADMIN_TOKEN.length >= 32),
     admin_email_configured: Boolean(ADMIN_ALLOWED_EMAIL),
     catalog: 'server_managed',
-    payments: payment.ready ? 'abacatepay_sandbox_ready_for_testing' : 'disabled_until_abacatepay_sandbox_configuration_is_valid',
+    payments: payment.pixReady ? 'abacatepay_sandbox_pix_enabled' : 'disabled_until_abacatepay_sandbox_key_is_configured',
     payment_provider: 'abacatepay',
     payment_checks: {
       environment: payment.environment,
       api_key_configured: payment.apiKeyConfigured,
       sandbox_key: payment.sandboxKey,
+      pix_creation_ready: payment.pixReady,
+      webhook_ready: payment.webhookReady,
       webhook_secret_configured: payment.webhookSecretConfigured,
       webhook_url_valid: payment.webhookUrlValid,
+      status_polling_requires_permission: 'TRANSPARENT:READ',
       setup_missing: payment.missing
     }
   });
@@ -547,8 +558,8 @@ app.patch('/api/admin/coupons/:code',adminOnly,(req,res)=>{
 });
 // Cria pedido usando somente IDs e quantidades; preço e estoque vêm do PostgreSQL.
 app.post('/api/orders', rateLimit('create-order',15,15*60*1000), (req, res) => {
-  if (!paymentConfiguration().ready) {
-    return res.status(503).json({ error: 'CHECKOUT_NOT_CONFIGURED', message: 'Checkout bloqueado até configurar o ambiente de pagamento.' });
+  if (!paymentConfiguration().pixReady) {
+    return res.status(503).json({ error: 'CHECKOUT_NOT_CONFIGURED', message: 'Configure uma chave AbacatePay Sandbox com permissão TRANSPARENT:CREATE.' });
   }
   const { items, email } = req.body || {};
   const buyer = currentUser(req);
@@ -631,8 +642,8 @@ app.post('/api/orders/:id/pix', rateLimit('create-pix',10,15*60*1000), async (re
   const order = db.prepare('SELECT * FROM orders WHERE id=?').get(req.params.id);
   if (!order) return res.sendStatus(404);
   if (order.status !== 'pending') return res.status(409).json({ error: 'ORDER_NOT_PENDING' });
-  if (!paymentConfiguration().ready) {
-    return res.status(503).json({ error: 'PIX_NOT_CONFIGURED', message: 'AbacatePay ainda não está configurada no modo de teste.' });
+  if (!paymentConfiguration().pixReady) {
+    return res.status(503).json({ error: 'PIX_NOT_CONFIGURED', message: 'Configure uma chave AbacatePay Sandbox com permissão TRANSPARENT:CREATE.' });
   }
   if (order.payment_id || order.payment_attempted_at) return res.status(409).json({ error: 'PIX_ALREADY_CREATED_OR_PENDING', message: 'A solicitação de Pix já foi iniciada. Aguarde a confirmação ou fale com o suporte antes de tentar novamente.' });
   db.prepare('UPDATE orders SET payment_attempted_at=CURRENT_TIMESTAMP WHERE id=? AND status=\'pending\' AND payment_attempted_at IS NULL').run(order.id);
@@ -705,6 +716,30 @@ if (!db.prepare("SELECT name FROM app_migrations WHERE name='abacatepay_cutover_
   db.prepare("INSERT INTO app_migrations(name) VALUES('abacatepay_cutover_v1')").run();
 }
 
+function confirmPaidOrderFromProvider(orderId, paymentId) {
+  const confirm = db.transaction(() => {
+    const current = db.prepare('SELECT status,payment_id FROM orders WHERE id=?').get(orderId);
+    if (!current || current.status !== 'pending' || String(current.payment_id || '') !== String(paymentId)) return false;
+
+    db.prepare("UPDATE orders SET status='paid',paid_at=CURRENT_TIMESTAMP WHERE id=? AND status='pending' AND payment_id=?")
+      .run(orderId, String(paymentId));
+    db.prepare("UPDATE digital_inventory SET status='delivered' WHERE order_id=? AND status='reserved'").run(orderId);
+
+    const paidOrder = db.prepare('SELECT user_id,amount_cents,coupon_code FROM orders WHERE id=?').get(orderId);
+    if (paidOrder.coupon_code) {
+      db.prepare('UPDATE coupons SET reserved_count=MAX(0,reserved_count-1),used_count=used_count+1 WHERE code=?')
+        .run(paidOrder.coupon_code);
+    }
+    db.prepare("UPDATE point_redemptions SET status='used' WHERE order_id=? AND status='reserved'").run(orderId);
+    if (paidOrder.user_id) {
+      const points = Math.floor(paidOrder.amount_cents);
+      if (points > 0) db.prepare('INSERT OR IGNORE INTO points_ledger(user_id,order_id,points) VALUES(?,?,?)').run(paidOrder.user_id,orderId,points);
+    }
+    return true;
+  });
+  return confirm();
+}
+
 function verifyAbacatePaySignature(rawBody, signature) {
   if (!Buffer.isBuffer(rawBody) || !signature) return false;
   // Chave pública oficial publicada pela AbacatePay para validar X-Webhook-Signature.
@@ -716,7 +751,7 @@ function verifyAbacatePaySignature(rawBody, signature) {
 
 app.post('/api/abacatepay/webhook', rateLimit('abacatepay-webhook',120,60*1000), (req, res) => {
     const config = paymentConfiguration();
-    if (!config.ready) return res.sendStatus(503);
+    if (!config.webhookReady) return res.sendStatus(503);
     const expectedSecret = String(process.env.ABACATEPAY_WEBHOOK_SECRET || '');
     const receivedSecret = String(req.get('x-webhook-secret') || req.query.webhookSecret || '');
     const a = Buffer.from(receivedSecret), b = Buffer.from(expectedSecret);
@@ -780,10 +815,48 @@ function validSignature(signature, requestId, dataId, secret) {
 }
 
 
-app.get('/api/orders/:id/status', (req, res) => {
-  const order = db.prepare('SELECT id,status,amount_cents,currency,created_at,paid_at FROM orders WHERE id=?').get(req.params.id);
+app.get('/api/orders/:id/status', rateLimit('order-status',30,60*1000), async (req, res) => {
+  let order = db.prepare('SELECT id,status,amount_cents,currency,created_at,paid_at,payment_id FROM orders WHERE id=?').get(req.params.id);
   if (!order) return res.sendStatus(404);
-  res.json({ ...order, amount: Number(money(order.amount_cents)), amount_cents: undefined });
+
+  // Fallback ao webhook: consulta o status oficial do Pix usando o ID salvo pelo servidor.
+  // A chave precisa ter TRANSPARENT:READ. Só o provedor pode mudar o pedido para pago.
+  let providerCheck = 'not_needed';
+  if (order.status === 'pending' && order.payment_id && paymentConfiguration().pixReady) {
+    try {
+      const url = new URL('https://api.abacatepay.com/v2/transparents/check');
+      url.searchParams.set('id', String(order.payment_id));
+      const response = await fetch(url, {
+        headers: { Authorization: 'Bearer ' + process.env.ABACATEPAY_API_KEY },
+        signal: AbortSignal.timeout(10000)
+      });
+      const payload = await response.json().catch(() => ({}));
+      const charge = payload?.data;
+      if (response.ok && charge?.id === order.payment_id) {
+        providerCheck = 'available';
+        if (['PAID','APPROVED'].includes(String(charge.status))) {
+          confirmPaidOrderFromProvider(order.id, order.payment_id);
+        }
+      } else if (response.status === 401 || response.status === 403) {
+        providerCheck = 'permission_required';
+      } else if (!response.ok) {
+        providerCheck = 'temporarily_unavailable';
+      } else {
+        providerCheck = 'unconfirmed';
+      }
+    } catch (_error) {
+      providerCheck = 'temporarily_unavailable';
+    }
+    order = db.prepare('SELECT id,status,amount_cents,currency,created_at,paid_at,payment_id FROM orders WHERE id=?').get(req.params.id);
+  }
+
+  res.set('Cache-Control','no-store').json({
+    ...order,
+    amount: Number(money(order.amount_cents)),
+    amount_cents: undefined,
+    payment_id: undefined,
+    provider_status_check: providerCheck
+  });
 });
 
 
