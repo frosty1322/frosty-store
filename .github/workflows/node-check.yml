@@ -1,0 +1,18 @@
+name: Node backend checks
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+jobs:
+  syntax:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - run: node --check server.js
+      - name: Check inline browser JavaScript syntax
+        run: |
+          node -e "const fs=require('fs');const h=fs.readFileSync('index.html','utf8');const blocks=[...h.matchAll(/<script>([\\s\\S]*?)<\\/script>/g)];if(!blocks.length)throw new Error('No inline script found');for(const b of blocks)new Function(b[1]);console.log('Inline JavaScript syntax OK')"
