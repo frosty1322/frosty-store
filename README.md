@@ -23,6 +23,11 @@ Loja gamer em desenvolvimento. O backend usa Node.js, Express e SQLite para cat�
 - Cupons percentuais com limite de usos e validade, gerenciados no painel administrativo.
 - Painel administrativo conectado: filtros de pedidos por status, detalhes do pedido, resumo financeiro, ticket médio, estoque digital disponível/reservado/entregue, relatórios por período e produtos mais vendidos.
 - Gerenciamento de catálogo no painel: criar, editar, arquivar produtos, adicionar códigos digitais e remover apenas códigos ainda disponíveis.
+- Catálogo sem produtos de demonstração: o banco inicia vazio e os seis itens fictícios do seed antigo são desativados automaticamente na migração.
+- Imagens de produtos armazenadas no SQLite do servidor, com upload/substituição/remoção pelo painel (PNG/JPG/WEBP até 1 MB); todos os visitantes veem a mesma imagem.
+- Produtos em destaque e ofertas temporárias com preço promocional e data de validade; o servidor valida a oferta e aplica o preço promocional também no pedido, não apenas na tela.
+- Detalhes individuais do produto com descrição, condições, estoque, preço/oferta e avaliações; a página calcula a nota média e mostra a quantidade de avaliações.
+- Histórico de Frost Points separado entre pontos ganhos e utilizados/reservados, com explicação da regra de conversão e aviso após compra confirmada quando houver pontos creditados.
 - Histórico administrativo de alterações em produtos, estoque e cupons, sem registrar os códigos secretos.
 - Área administrativa: o atalho Ctrl+Shift+A solicita o token administrativo. O token é enviado apenas em memória na aba e as rotas de alteração exigem Bearer token.
 - Cabeçalhos de segurança HTTP, ocultação da identificação do Express e HTTPS Strict-Transport-Security quando a conexão chega por TLS.
@@ -67,6 +72,8 @@ A conta de vendedor e credenciais de produção devem ser configuradas por um re
 ## Limitações atuais
 
 - Ainda não há recuperação de senha, verificação de e-mail ou login Google.
+- As imagens de produtos ficam no SQLite e, portanto, precisam de Persistent Disk no Render; faça backup regular do banco. A imagem é limitada a 1 MB por produto.
+- As páginas individuais usam a tela de detalhes da loja com URL `?produto=ID`; ainda não são rotas HTML independentes com SEO próprio.
 - O rate limit é por IP e armazenado no SQLite; em uma implantação com várias instâncias independentes, será necessário um limitador compartilhado. O limite não substitui monitoramento nem proteção anti-DDoS do provedor.
 - O formulário de avaliações fica nos detalhes do produto e só aparece para clientes autenticados com compra paga elegível.
 - Cupons podem ser criados e ativados/desativados no painel; o cliente pode inserir o código no checkout.
