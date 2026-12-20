@@ -198,13 +198,16 @@ function requireUser(req,res,next){
   if(!user)return res.status(401).json({error:'AUTH_REQUIRED'});
   req.user=user;next();
 }
-function setSession(res,userId){
+function setSession(req,res,userId){
   db.prepare('DELETE FROM sessions WHERE expires_at <= ?').run(Date.now());
   const token=crypto.randomBytes(32).toString('hex');
   const hash=crypto.createHash('sha256').update(token).digest('hex');
   const expires=Date.now()+30*24*60*60*1000;
   db.prepare('INSERT INTO sessions(token_hash,user_id,expires_at) VALUES(?,?,?)').run(hash,userId,expires);
-  res.setHeader('Set-Cookie','frost_session='+encodeURIComponent(token)+'; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=2592000');
+  // Secure em HTTPS (incluindo Render atrás do proxy); Lax mantém a sessão
+  // em navegação normal e evita bloqueios desnecessários do cookie Strict.
+  const secure=req.secure ? '; Secure' : '';
+  res.setHeader('Set-Cookie','frost_session='+encodeURIComponent(token)+'; HttpOnly'+secure+'; SameSite=Lax; Path=/; Max-Age=2592000');
 }
 
 const cents = value => Math.round(Number(value) * 100);
@@ -490,8 +493,8 @@ app.post('/api/auth/register',rateLimit('auth-register',5,60*60*1000),(req,res)=
   const hash=crypto.scryptSync(password,salt,64).toString('hex');
   try{
     const result=db.prepare('INSERT INTO users(email,password_salt,password_hash,display_name) VALUES(?,?,?,?)').run(email,salt,hash,name);
-    setSession(res,result.lastInsertRowid);
-    res.status(201).json({user:{id:result.lastInsertRowid,email,name,points:0}});
+    setSession(req,res,result.lastInsertRowid);
+    res.set('Cache-Control','no-store').status(201).json({user:{id:result.lastInsertRowid,email,name,points:0}});
   }catch(_e){res.status(409).json({error:'EMAIL_IN_USE'});}
 });
 app.post('/api/auth/login',rateLimit('auth-login',10,15*60*1000),(req,res)=>{
@@ -501,7 +504,7 @@ app.post('/api/auth/login',rateLimit('auth-login',10,15*60*1000),(req,res)=>{
   const actual=crypto.scryptSync(password,user.password_salt,64);
   const expected=Buffer.from(user.password_hash,'hex');
   if(actual.length!==expected.length||!crypto.timingSafeEqual(actual,expected))return res.status(401).json({error:'INVALID_CREDENTIALS'});
-  setSession(res,user.id);
+  setSession(req,res,user.id);
   res.set('Cache-Control','no-store').json({user:{id:user.id,email:user.email,name:user.display_name}});
 });
 app.post('/api/auth/logout',(req,res)=>{
