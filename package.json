@@ -9,7 +9,7 @@
   "scripts": {
     "start": "node server.js",
     "dev": "node --watch server.js",
-    "check": "node --check server.js && node --check lib/postgres-sync.js && node --check lib/postgres-worker.js && node --check scripts/migrate-postgres.js && node scripts/check-frontend.js",
+    "check": "node --check server.js && node --check lib/postgres-sync.js && node --check lib/postgres-worker.js && node --check scripts/migrate-postgres.js && node scripts/check-postgres-adapter.js && node scripts/check-frontend.js",
     "db:migrate:postgres": "node scripts/migrate-postgres.js"
   },
   "dependencies": {
