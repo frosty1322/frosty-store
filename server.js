@@ -199,16 +199,19 @@ app.post('/api/admin/login',rateLimit('admin-login',5,15*60*1000),(req,res)=>{
   res.json({ok:true});
 });
 
+const adminApiLimiter = rateLimit('admin-api',300,15*60*1000);
 const adminOnly = (req, res, next) => {
-  res.set('Cache-Control','no-store');
-  const secret = process.env.FROST_ADMIN_TOKEN;
-  if (!secret || secret.length < 32) return res.status(503).json({ error: 'ADMIN_TOKEN_TOO_WEAK', message: 'Configure um token administrativo aleatório com pelo menos 32 caracteres.' });
-  const supplied = req.get('authorization') || '';
-  const expected = 'Bearer ' + secret;
-  const a = Buffer.from(supplied);
-  const b = Buffer.from(expected);
-  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return res.sendStatus(401);
-  next();
+  adminApiLimiter(req, res, () => {
+    res.set('Cache-Control','no-store');
+    const secret = process.env.FROST_ADMIN_TOKEN;
+    if (!secret || secret.length < 32) return res.status(503).json({ error: 'ADMIN_TOKEN_TOO_WEAK', message: 'Configure um token administrativo aleatório com pelo menos 32 caracteres.' });
+    const supplied = req.get('authorization') || '';
+    const expected = 'Bearer ' + secret;
+    const a = Buffer.from(supplied);
+    const b = Buffer.from(expected);
+    if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return res.sendStatus(401);
+    next();
+  });
 };
 
 function paymentConfiguration() {
