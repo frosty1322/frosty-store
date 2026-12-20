@@ -1,40 +1,47 @@
 # FROST STORE
 
-Loja gamer em desenvolvimento. O site estático pode ser visualizado, mas **pagamentos Pix reais ainda estão desativados**.
+Loja gamer em desenvolvimento. O backend agora usa SQLite para catálogo, estoque e pedidos. Pix real permanece desativado até configurar credenciais privadas e concluir testes de ponta a ponta.
 
-## Iniciar o backend
+## Executar localmente
 
-1. Instale Node.js LTS.
-2. Na pasta do projeto, execute `npm install`.
+1. Instale Node.js 20 ou superior.
+2. Execute `npm install`.
 3. Copie `.env.example` para `.env`.
-4. Execute `npm start`.
-5. Abra `http://localhost:3000`.
-6. Verifique `http://localhost:3000/api/health`.
+4. Configure as variáveis privadas somente no ambiente do servidor.
+5. Execute `npm start` e abra `http://localhost:3000`.
 
-## Estado atual
+## Implementado no backend
 
-- `index.html`: interface da loja; catálogo e dados de demonstração ainda usam o armazenamento do navegador.
-- `server.js`: servidor Express e rota de saúde.
-- `POST /api/create-pix`: retorna HTTP 503 de propósito; não cria cobrança.
-- `POST /api/mercadopago/webhook`: não aprova pedidos.
+- Catálogo e estoque persistidos em SQLite; o navegador consulta `GET /api/products`.
+- Cadastro/edição/remoção de produtos por rotas administrativas protegidas por Bearer token (`FROST_ADMIN_TOKEN`).
+- Criação de pedidos com IDs e quantidades; preços são sempre recalculados no banco, nunca aceitos do navegador.
+- Reserva de estoque dentro de transação SQLite para impedir venda acima do estoque.
+- Pedidos e itens persistidos no banco.
+- Criação de Pix no servidor com `X-Idempotency-Key`; Access Token não é enviado ao navegador.
+- Webhook valida `x-signature` via HMAC-SHA256, consulta o pagamento diretamente na API do Mercado Pago e só muda o pedido para `paid` quando status, referência, valor e moeda conferem.
+- Pagamentos rejeitados/cancelados devolvem o estoque reservado.
 
-## Por que o Pix continua bloqueado?
+## Rotas principais
 
-O catálogo e o estoque do navegador podem ser alterados pelo cliente. Antes de cobrar, é necessário criar um catálogo confiável no servidor, persistir pedidos em banco de dados, validar preço e estoque no backend, autenticar o painel administrativo e implementar idempotência e validação da assinatura do webhook. O servidor também deve consultar o pagamento no Mercado Pago antes de marcar o pedido como pago.
+- `GET /api/health`
+- `GET /api/products`
+- `POST /api/orders` — body: `{ "email": "...", "items": [{ "id": 1, "qty": 1 }] }`
+- `POST /api/orders/:id/pix` — dados de identificação do pagador são enviados ao servidor; não os compartilhe no chat.
+- `GET /api/orders/:id/status`
+- `POST /api/mercadopago/webhook?data.id=...`
+- `POST/PATCH/DELETE /api/admin/products` — exige `Authorization: Bearer <FROST_ADMIN_TOKEN>`.
 
-A configuração `mcpServers` é para um cliente MCP compatível. Ela não deve ser colocada no HTML e não transforma um site estático em servidor de pagamentos.
+## Importante antes de produção
 
-## Segurança
-
-- Nunca coloque Access Token ou segredo de webhook no HTML, JavaScript do navegador ou repositório.
-- Não envie credenciais pelo chat.
-- Use variáveis privadas no serviço de hospedagem.
-- Faça primeiro testes com credenciais de teste.
-- A conta de vendedor e a ativação de pagamentos devem ser administradas por um responsável adulto.
-- Não libere produto digital, saldo ou Frost Points com base apenas no retorno do navegador.
+- A interface de checkout e o painel visual ainda precisam ser conectados às rotas do backend. Não anuncie a loja como pronta para receber pagamentos até isso ser concluído.
+- A confirmação automática de pagamento está implementada no webhook; entrega automática de códigos/contas ainda exige um estoque privado de itens digitais e fluxo de liberação autenticado. Não há entrega automática nesta versão.
+- Configure a URL HTTPS pública do webhook no painel do Mercado Pago.
+- Faça testes com credenciais de teste, inclusive pagamento aprovado, rejeitado, webhook inválido, webhook repetido, preço adulterado e estoque concorrente.
+- Nunca coloque Access Token, segredo de webhook ou token administrativo no HTML, JavaScript do navegador ou GitHub.
+- A conta de vendedor e credenciais de produção devem ser administradas por um responsável adulto.
+- A venda/transferência de contas deve respeitar os termos das plataformas envolvidas.
 
 ## Documentação oficial
 
-- Pix: https://www.mercadopago.com.br/developers/pt/docs/checkout-api-payments/integration-configuration/integrate-pix
-- Webhooks: https://www.mercadopago.com.br/developers/pt/docs/your-integrations/notifications/webhooks
-- API Orders: https://www.mercadopago.com.br/developers/pt/reference/online-payments/checkout-api/create-order/post
+- [Pix Checkout API](https://www.mercadopago.com.br/developers/pt/docs/checkout-api-payments/integration-configuration/integrate-pix)
+- [Webhooks e assinatura](https://www.mercadopago.com.br/developers/pt/docs/your-integrations/notifications/webhooks)
