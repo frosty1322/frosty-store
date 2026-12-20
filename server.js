@@ -111,6 +111,12 @@ db.exec(`
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
   );
   CREATE INDEX IF NOT EXISTS idx_admin_audit_created ON admin_audit_log(created_at);
+  CREATE TABLE IF NOT EXISTS processed_payment_events (
+    event_id TEXT PRIMARY KEY,
+    payment_id TEXT NOT NULL,
+    processed_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+  );
+  CREATE TABLE IF NOT EXISTS app_migrations (name TEXT PRIMARY KEY, applied_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
 `);
 
 const productColumns = db.prepare('PRAGMA table_info(products)').all().map(c => c.name);
@@ -234,23 +240,23 @@ const adminOnly = (req, res, next) => {
 };
 
 function paymentConfiguration() {
-  const token = String(process.env.MP_ACCESS_TOKEN || '');
-  const secret = String(process.env.MP_WEBHOOK_SECRET || '');
-  const webhookUrl = String(process.env.MP_WEBHOOK_URL || '');
-  const sandboxMode = process.env.MP_ENVIRONMENT === 'sandbox';
+  const token = String(process.env.ABACATEPAY_API_KEY || '');
+  const secret = String(process.env.ABACATEPAY_WEBHOOK_SECRET || '');
+  const webhookUrl = String(process.env.ABACATEPAY_WEBHOOK_URL || '');
+  const sandboxMode = process.env.ABACATEPAY_ENVIRONMENT === 'sandbox';
   let validWebhook = false;
   try {
     const parsed = new URL(webhookUrl);
     validWebhook = parsed.protocol === 'https:' &&
-      parsed.pathname === '/api/mercadopago/webhook' &&
+      parsed.pathname === '/api/abacatepay/webhook' &&
       !parsed.search && !parsed.hash;
   } catch (_err) {}
   return {
-    ready: sandboxMode && token.startsWith('TEST-') && secret.length >= 16 && validWebhook,
+    ready: sandboxMode && token.startsWith('abc_dev_') && secret.length >= 32 && validWebhook,
     environment: sandboxMode ? 'sandbox' : 'blocked',
-    accessTokenConfigured: Boolean(token),
-    sandboxToken: token.startsWith('TEST-'),
-    webhookSecretConfigured: secret.length >= 16,
+    apiKeyConfigured: Boolean(token),
+    sandboxKey: token.startsWith('abc_dev_'),
+    webhookSecretConfigured: secret.length >= 32,
     webhookUrlValid: validWebhook
   };
 }
@@ -262,11 +268,12 @@ app.get('/api/health', (_req, res) => {
     service: 'FROST STORE backend',
     database: 'sqlite',
     catalog: 'server_managed',
-    payments: payment.ready ? 'sandbox_ready_for_testing' : 'disabled_until_sandbox_configuration_is_valid',
+    payments: payment.ready ? 'abacatepay_sandbox_ready_for_testing' : 'disabled_until_abacatepay_sandbox_configuration_is_valid',
+    payment_provider: 'abacatepay',
     payment_checks: {
       environment: payment.environment,
-      access_token_configured: payment.accessTokenConfigured,
-      sandbox_token: payment.sandboxToken,
+      api_key_configured: payment.apiKeyConfigured,
+      sandbox_key: payment.sandboxKey,
       webhook_secret_configured: payment.webhookSecretConfigured,
       webhook_url_valid: payment.webhookUrlValid
     }
@@ -632,50 +639,51 @@ app.post('/api/orders/:id/pix', rateLimit('create-pix',10,15*60*1000), async (re
   if (!order) return res.sendStatus(404);
   if (order.status !== 'pending') return res.status(409).json({ error: 'ORDER_NOT_PENDING' });
   if (!paymentConfiguration().ready) {
-    return res.status(503).json({ error: 'PIX_NOT_CONFIGURED', message: 'Credenciais privadas do Mercado Pago ainda não configuradas.' });
+    return res.status(503).json({ error: 'PIX_NOT_CONFIGURED', message: 'AbacatePay ainda não está configurada no modo de teste.' });
   }
-  const { identificationType, identificationNumber } = req.body || {};
-  if (typeof identificationType !== 'string' || typeof identificationNumber !== 'string' ||
-      !/^[0-9]{8,14}$/.test(identificationNumber)) {
-    return res.status(400).json({ error: 'PAYER_IDENTIFICATION_REQUIRED' });
-  }
-  const idempotencyKey = crypto.createHash('sha256').update(order.id).digest('hex');
+  if (order.payment_id) return res.status(409).json({ error: 'PIX_ALREADY_CREATED', message: 'Este pedido já possui uma cobrança Pix.' });
   try {
-    const response = await fetch('https://api.mercadopago.com/v1/payments', {
+    const response = await fetch('https://api.abacatepay.com/v2/transparents/create', {
       method: 'POST',
       headers: {
-        Authorization: 'Bearer ' + process.env.MP_ACCESS_TOKEN,
-        'Content-Type': 'application/json',
-        'X-Idempotency-Key': idempotencyKey
+        Authorization: 'Bearer ' + process.env.ABACATEPAY_API_KEY,
+        'Content-Type': 'application/json'
       },
       body: JSON.stringify({
-        transaction_amount: Number(money(order.amount_cents)),
-        description: 'Pedido FROST STORE ' + order.id,
-        payment_method_id: 'pix',
-        external_reference: order.id,
-        notification_url: process.env.MP_WEBHOOK_URL,
-        payer: {
-          email: order.payer_email,
-          identification: { type: identificationType, number: identificationNumber }
+        method: 'PIX',
+        data: {
+          amount: order.amount_cents,
+          description: 'Pedido FROST STORE ' + order.id,
+          expiresIn: 1800,
+          externalId: order.id,
+          metadata: { frostOrderId: order.id }
         }
-      })
+      }),
+      signal: AbortSignal.timeout(20000)
     });
-    const payment = await response.json();
-    if (!response.ok || !payment.id || payment.live_mode === true) {
+    const payload = await response.json().catch(() => ({}));
+    const charge = payload?.data;
+    if (!response.ok || !charge?.id || charge.status !== 'PENDING' || charge.devMode !== true ||
+        !charge.brCode || !charge.brCodeBase64) {
       releaseReservedOrder(order.id, 'rejected');
-      return res.status(502).json({ error: 'PAYMENT_PROVIDER_ERROR', detail: payment.message || 'Falha ao criar pagamento.' });
+      return res.status(502).json({
+        error: 'PAYMENT_PROVIDER_ERROR',
+        message: payload?.error?.message || payload?.error || 'A AbacatePay não retornou uma cobrança de teste válida.'
+      });
     }
-    db.prepare('UPDATE orders SET payment_id=? WHERE id=?').run(String(payment.id), order.id);
+    db.prepare('UPDATE orders SET payment_id=? WHERE id=? AND status=\'pending\' AND payment_id IS NULL')
+      .run(String(charge.id), order.id);
     res.status(201).json({
-      payment_id: String(payment.id),
-      status: payment.status,
-      qr_code: payment.point_of_interaction?.transaction_data?.qr_code || null,
-      qr_code_base64: payment.point_of_interaction?.transaction_data?.qr_code_base64 || null,
-      ticket_url: payment.point_of_interaction?.transaction_data?.ticket_url || null
+      payment_id: String(charge.id),
+      status: charge.status,
+      qr_code: charge.brCode,
+      qr_code_base64: charge.brCodeBase64,
+      expires_at: charge.expiresAt || null,
+      provider: 'abacatepay'
     });
   } catch (_err) {
     releaseReservedOrder(order.id, 'rejected');
-    res.status(502).json({ error: 'PAYMENT_PROVIDER_UNAVAILABLE' });
+    res.status(502).json({ error: 'PAYMENT_PROVIDER_UNAVAILABLE', message: 'Não foi possível conectar à AbacatePay.' });
   }
 });
 
@@ -693,6 +701,74 @@ function releaseReservedOrder(orderId, status) {
   release();
 }
 
+// Corte único do provedor antigo: pedidos pendentes são cancelados e suas reservas liberadas.
+if (!db.prepare("SELECT name FROM app_migrations WHERE name='abacatepay_cutover_v1'").get()) {
+  const pendingOrders = db.prepare("SELECT id FROM orders WHERE status='pending'").all();
+  for (const pending of pendingOrders) releaseReservedOrder(pending.id, 'cancelled');
+  db.prepare("INSERT INTO app_migrations(name) VALUES('abacatepay_cutover_v1')").run();
+}
+
+function verifyAbacatePaySignature(rawBody, signature) {
+  if (!Buffer.isBuffer(rawBody) || !signature) return false;
+  // Chave pública oficial publicada pela AbacatePay para validar X-Webhook-Signature.
+  const publicKey = 't9dXRhHHo3yDEj5pVDYz0frf7q6bMKyMRmxxCPIPp3RCplBfXRxqlC6ZpiWmOqj4L63qEaeUOtrCI8P0VMUgo6iIga2ri9ogaHFs0WIIywSMg0q7RmBfybe1E5XJcfC4IW3alNqym0tXoAKkzvfEjZxV6bE0oG2zJrNNYmUCKZyV0KZ3JS8Votf9EAWWYdiDkMkpbMdPggfh1EqHlVkMiTady6jOR3hyzGEHrIz2Ret0xHKMbiqkr9HS1JhNHDX9';
+  const expected = crypto.createHmac('sha256', publicKey).update(rawBody).digest('base64');
+  const a = Buffer.from(expected), b = Buffer.from(String(signature));
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+
+app.post('/api/abacatepay/webhook', rateLimit('abacatepay-webhook',120,60*1000),
+  express.raw({ type: 'application/json', limit: '100kb' }), (req, res) => {
+    const config = paymentConfiguration();
+    if (!config.ready) return res.sendStatus(503);
+    const expectedSecret = String(process.env.ABACATEPAY_WEBHOOK_SECRET || '');
+    const receivedSecret = String(req.get('x-webhook-secret') || req.query.webhookSecret || '');
+    const a = Buffer.from(receivedSecret), b = Buffer.from(expectedSecret);
+    if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return res.sendStatus(401);
+    if (!verifyAbacatePaySignature(req.body, req.get('x-webhook-signature'))) return res.sendStatus(401);
+
+    let event;
+    try { event = JSON.parse(req.body.toString('utf8')); } catch (_err) { return res.sendStatus(400); }
+    if (event?.apiVersion !== 2 || event?.devMode !== true) return res.sendStatus(200);
+    if (event.event !== 'transparent.completed') return res.sendStatus(200);
+    const eventId = String(event.id || '');
+    const charge = event?.data?.transparent;
+    if (!eventId || eventId.length > 160 || !charge?.id) return res.sendStatus(400);
+
+    try {
+      const existing = db.prepare('SELECT event_id FROM processed_payment_events WHERE event_id=?').get(eventId);
+      if (existing) return res.sendStatus(200);
+      const orderId = String(charge.externalId || charge.metadata?.frostOrderId || '');
+      const order = db.prepare('SELECT * FROM orders WHERE id=?').get(orderId);
+      if (!order || order.status !== 'pending' ||
+          (order.payment_id && String(order.payment_id) !== String(charge.id)) ||
+          Number(charge.amount) !== order.amount_cents ||
+          !['PAID','APPROVED'].includes(String(charge.status))) return res.sendStatus(200);
+
+      const approve = db.transaction(() => {
+        const current = db.prepare('SELECT status,payment_id FROM orders WHERE id=?').get(order.id);
+        if (!current || current.status !== 'pending' ||
+            (current.payment_id && String(current.payment_id) !== String(charge.id))) return false;
+        db.prepare('UPDATE orders SET payment_id=?,status=\'paid\',paid_at=CURRENT_TIMESTAMP WHERE id=? AND status=\'pending\'')
+          .run(String(charge.id), order.id);
+        db.prepare("UPDATE digital_inventory SET status='delivered' WHERE order_id=? AND status='reserved'").run(order.id);
+        const paidOrder = db.prepare('SELECT user_id,amount_cents,coupon_code FROM orders WHERE id=?').get(order.id);
+        if (paidOrder.coupon_code) db.prepare('UPDATE coupons SET reserved_count=MAX(0,reserved_count-1),used_count=used_count+1 WHERE code=?').run(paidOrder.coupon_code);
+        db.prepare("UPDATE point_redemptions SET status='used' WHERE order_id=? AND status='reserved'").run(order.id);
+        if (paidOrder.user_id) {
+          const points = Math.floor(paidOrder.amount_cents);
+          if (points > 0) db.prepare('INSERT OR IGNORE INTO points_ledger(user_id,order_id,points) VALUES(?,?,?)').run(paidOrder.user_id,order.id,points);
+        }
+        db.prepare('INSERT INTO processed_payment_events(event_id,payment_id) VALUES(?,?)').run(eventId,String(charge.id));
+        return true;
+      });
+      approve();
+      return res.sendStatus(200);
+    } catch (_err) {
+      return res.sendStatus(500);
+    }
+  });
+
 function validSignature(signature, requestId, dataId, secret) {
   if (!signature || !requestId || !dataId || !secret) return false;
   const parts = Object.fromEntries(signature.split(',').map(part => {
@@ -707,46 +783,6 @@ function validSignature(signature, requestId, dataId, secret) {
   return a.length === b.length && crypto.timingSafeEqual(a,b);
 }
 
-app.post('/api/mercadopago/webhook', rateLimit('mercadopago-webhook',120,60*1000), async (req, res) => {
-  if (!paymentConfiguration().ready) return res.sendStatus(503);
-  const dataId = req.query['data.id'] || req.body?.data?.id;
-  if (!validSignature(req.get('x-signature'), req.get('x-request-id'), dataId, process.env.MP_WEBHOOK_SECRET)) {
-    return res.sendStatus(401);
-  }
-  if (req.body?.type !== 'payment' || !dataId) return res.sendStatus(200);
-  try {
-    const response = await fetch('https://api.mercadopago.com/v1/payments/' + encodeURIComponent(dataId), {
-      headers: { Authorization: 'Bearer ' + process.env.MP_ACCESS_TOKEN }
-    });
-    if (!response.ok) return res.sendStatus(502);
-    const payment = await response.json();
-    const order = db.prepare('SELECT * FROM orders WHERE id=?').get(payment.external_reference);
-    if (!order || String(order.payment_id) !== String(payment.id) || payment.live_mode === true ||
-        Math.round(Number(payment.transaction_amount) * 100) !== order.amount_cents ||
-        payment.currency_id !== 'BRL') return res.sendStatus(200);
-    if (payment.status === 'approved' && order.status === 'pending') {
-      const approve=db.transaction(()=>{
-        const changed=db.prepare("UPDATE orders SET status='paid',paid_at=CURRENT_TIMESTAMP WHERE id=? AND status='pending'").run(order.id);
-        if(changed.changes){
-          db.prepare("UPDATE digital_inventory SET status='delivered' WHERE order_id=? AND status='reserved'").run(order.id);
-          const paidOrder=db.prepare('SELECT user_id,amount_cents,coupon_code FROM orders WHERE id=?').get(order.id);
-          if(paidOrder.coupon_code)db.prepare('UPDATE coupons SET reserved_count=MAX(0,reserved_count-1),used_count=used_count+1 WHERE code=?').run(paidOrder.coupon_code);
-          const buyer=paidOrder;
-          db.prepare("UPDATE point_redemptions SET status='used' WHERE order_id=? AND status='reserved'").run(order.id);
-          if(buyer.user_id){
-            const points=Math.floor(buyer.amount_cents);
-            if(points>0)db.prepare('INSERT OR IGNORE INTO points_ledger(user_id,order_id,points) VALUES(?,?,?)').run(buyer.user_id,order.id,points);
-          }
-        }
-      });approve();
-    } else if (['rejected','cancelled'].includes(payment.status) && order.status === 'pending') {
-      releaseReservedOrder(order.id, 'rejected');
-    }
-    res.sendStatus(200);
-  } catch (_err) {
-    res.sendStatus(502);
-  }
-});
 
 app.get('/api/orders/:id/status', (req, res) => {
   const order = db.prepare('SELECT id,status,amount_cents,currency,created_at,paid_at FROM orders WHERE id=?').get(req.params.id);
