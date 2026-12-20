@@ -135,5 +135,8 @@ CREATE TABLE IF NOT EXISTS point_redemptions (
   order_id TEXT PRIMARY KEY REFERENCES orders(id),
   user_id BIGINT NOT NULL REFERENCES users(id),
   points INTEGER NOT NULL CHECK (points > 0),
-  status TEXT NOT NULL CHECK (status IN ('reserved','used'))
+  status TEXT NOT NULL CHECK (status IN ('reserved','used')),
+  created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
+ALTER TABLE point_redemptions
+  ADD COLUMN IF NOT EXISTS created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP;
