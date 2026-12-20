@@ -192,13 +192,17 @@ app.post('/api/orders', (req, res) => {
       for (const [id, qty] of normalized) {
         const product = db.prepare('SELECT * FROM products WHERE id=? AND active=1').get(id);
         if (!product || product.stock < qty) throw new Error('OUT_OF_STOCK');
+        const digital=db.prepare("SELECT id FROM digital_inventory WHERE product_id=? AND status='available' ORDER BY id LIMIT ?").all(id,qty);
+        if(digital.length!==qty)throw new Error('DIGITAL_STOCK_UNAVAILABLE');
         total += product.price_cents * qty;
-        lines.push({ product, qty });
+        lines.push({ product, qty, digital });
       }
       if (total < 1 || total > 1000000) throw new Error('INVALID_TOTAL');
-      for (const { product, qty } of lines) {
+      for (const { product, qty, digital } of lines) {
         const changed = db.prepare('UPDATE products SET stock=stock-? WHERE id=? AND stock>=?').run(qty, product.id, qty);
         if (changed.changes !== 1) throw new Error('OUT_OF_STOCK');
+        const reserve=db.prepare("UPDATE digital_inventory SET status='reserved',order_id=? WHERE id=? AND status='available'");
+        digital.forEach(item=>{if(reserve.run(orderId,item.id).changes!==1)throw new Error('DIGITAL_STOCK_UNAVAILABLE')});
       }
       db.prepare('INSERT INTO orders(id,amount_cents,payer_email,access_token_hash) VALUES(?,?,?,?)').run(orderId,total,email.trim().toLowerCase(),accessHash);
       const addLine = db.prepare('INSERT INTO order_items(order_id,product_id,product_name,unit_price_cents,quantity) VALUES(?,?,?,?,?)');
@@ -208,7 +212,7 @@ app.post('/api/orders', (req, res) => {
     const total = create();
     res.status(201).json({ order_id: orderId, access_token: accessToken, amount: Number(money(total)), currency: 'BRL', status: 'pending' });
   } catch (err) {
-    res.status(err.message === 'OUT_OF_STOCK' ? 409 : 400).json({ error: err.message === 'OUT_OF_STOCK' ? 'OUT_OF_STOCK' : 'ORDER_REJECTED' });
+    res.status(['OUT_OF_STOCK','DIGITAL_STOCK_UNAVAILABLE'].includes(err.message) ? 409 : 400).json({ error: err.message === 'OUT_OF_STOCK' ? 'OUT_OF_STOCK' : err.message === 'DIGITAL_STOCK_UNAVAILABLE' ? 'DIGITAL_STOCK_UNAVAILABLE' : 'ORDER_REJECTED' });
   }
 });
 
@@ -306,12 +310,13 @@ app.post('/api/mercadopago/webhook', async (req, res) => {
         Math.round(Number(payment.transaction_amount) * 100) !== order.amount_cents ||
         payment.currency_id !== 'BRL') return res.sendStatus(200);
     if (payment.status === 'approved' && order.status === 'pending') {
-      db.prepare("UPDATE orders SET status='paid',paid_at=CURRENT_TIMESTAMP WHERE id=? AND status='pending'").run(order.id);
+      const approve=db.transaction(()=>{db.prepare("UPDATE orders SET status='paid',paid_at=CURRENT_TIMESTAMP WHERE id=? AND status='pending'").run(order.id);db.prepare("UPDATE digital_inventory SET status='delivered' WHERE order_id=? AND status='reserved'").run(order.id)});approve();
     } else if (['rejected','cancelled'].includes(payment.status) && order.status === 'pending') {
       const release = db.transaction(() => {
         db.prepare("UPDATE orders SET status='rejected' WHERE id=? AND status='pending'").run(order.id);
         const lines = db.prepare('SELECT product_id,quantity FROM order_items WHERE order_id=?').all(order.id);
         lines.forEach(line => db.prepare('UPDATE products SET stock=stock+? WHERE id=?').run(line.quantity,line.product_id));
+        db.prepare("UPDATE digital_inventory SET status='available',order_id=NULL WHERE order_id=? AND status='reserved'").run(order.id);
       });
       release();
     }
@@ -335,7 +340,8 @@ app.get('/api/orders/:id/delivery',(req,res)=>{
   const a=Buffer.from(hash),b=Buffer.from(order?.access_token_hash||'');
   if(!order||!order.access_token_hash||a.length!==b.length||!crypto.timingSafeEqual(a,b))return res.sendStatus(404);
   if(order.status!=='paid')return res.status(409).json({status:order.status,message:'Entrega disponível somente após confirmação.'});
-  res.status(409).json({status:'paid',message:'Pagamento confirmado. A entrega digital ainda precisa de estoque de códigos cadastrado.'});
+  const items=db.prepare("SELECT p.name AS product,d.secret AS delivery FROM digital_inventory d JOIN products p ON p.id=d.product_id WHERE d.order_id=? AND d.status='delivered'").all(req.params.id);
+  res.set('Cache-Control','no-store').json({status:'delivered',items});
 });
 
 const port = Number(process.env.PORT || 3000);
