@@ -16,6 +16,13 @@ db.exec('BEGIN');
 try {
   db.prepare('SELECT pg_advisory_xact_lock(?)').run(731904221);
   db.exec(fs.readFileSync(schemaPath, 'utf8'));
+  const flexiblePriceMigration = db.prepare("SELECT name FROM app_migrations WHERE name='flexible_product_prices_v1'").get();
+  if (!flexiblePriceMigration) {
+    db.exec('ALTER TABLE products DROP CONSTRAINT IF EXISTS products_price_cents_check');
+    db.exec('ALTER TABLE products DROP CONSTRAINT IF EXISTS products_price_cents_minimum_check');
+    db.exec('ALTER TABLE products ADD CONSTRAINT products_price_cents_minimum_check CHECK (price_cents >= 100)');
+    db.prepare('INSERT INTO app_migrations(name) VALUES(?)').run('flexible_product_prices_v1');
+  }
   db.exec('COMMIT');
 } catch (error) {
   try { db.exec('ROLLBACK'); } catch (_) {}
@@ -106,6 +113,9 @@ function setSession(req,res,userId){
 
 const cents = value => Math.round(Number(value) * 100);
 const money = (value) => (value / 100).toFixed(2);
+// Os valores de produto/pedido são armazenados em INTEGER (centavos) no PostgreSQL.
+const MIN_PIX_CENTS = 100;
+const MAX_MONEY_CENTS = 2147483647;
 function auditAdmin(req, action, entityType, entityId = null, details = {}) {
   const ip = String(req.ip || req.socket?.remoteAddress || 'unknown');
   const ipHash = crypto.createHash('sha256').update(ip).digest('hex');
@@ -296,7 +306,7 @@ app.post('/api/admin/products', adminOnly, (req, res) => {
   const priceCents = cents(price);
   if (typeof name !== 'string' || !name.trim() || name.length > 120 ||
       !['Steam','Roblox'].includes(cat) || !Number.isInteger(priceCents) ||
-      priceCents < 500 || priceCents > 10000 || stock !== 0 ||
+      !Number.isSafeInteger(priceCents) || priceCents < MIN_PIX_CENTS || priceCents > MAX_MONEY_CENTS || stock !== 0 ||
       typeof icon !== 'string' || typeof desc !== 'string') {
     return res.status(400).json({ error: 'INVALID_PRODUCT' });
   }
@@ -317,8 +327,8 @@ app.patch('/api/admin/products/:id', adminOnly, (req, res) => {
   const icon = req.body.icon === undefined ? p.icon : String(req.body.icon);
   const desc = req.body.desc === undefined ? p.description : String(req.body.desc);
   if (!name || name.length > 120 || !['Steam','Roblox'].includes(cat) ||
-      !Number.isInteger(price) || price < 500 || price > 10000 ||
-      !Number.isInteger(stock) || stock < 0) return res.status(400).json({ error: 'INVALID_PRODUCT' });
+      !Number.isSafeInteger(price) || price < MIN_PIX_CENTS || price > MAX_MONEY_CENTS ||
+      !Number.isInteger(stock) || stock < 0) return res.status(400).json({ error: 'INVALID_PRODUCT', message: 'O preço deve ser de pelo menos R$ 1,00 e caber no limite de armazenamento.' });
   if(req.body.stock!==undefined)return res.status(409).json({error:'STOCK_MANAGED_BY_DIGITAL_ITEMS',message:'O estoque é calculado automaticamente pelos códigos digitais disponíveis.'});
   db.prepare('UPDATE products SET name=?,category=?,price_cents=?,stock=?,icon=?,description=? WHERE id=?')
     .run(name,cat,price,stock,icon.slice(0,12),desc.slice(0,2000),id);
@@ -356,7 +366,7 @@ app.patch('/api/admin/products/:id/offer',adminOnly,(req,res)=>{
   }
   const offer=cents(req.body?.price),expires=String(req.body?.expires_at||'');
   const expiry=Date.parse(expires);
-  if(!Number.isInteger(offer)||offer<1||offer>=product.price_cents||!Number.isFinite(expiry)||expiry<=Date.now()||expiry>Date.now()+90*24*60*60*1000)
+  if(!Number.isSafeInteger(offer)||offer<MIN_PIX_CENTS||offer>=product.price_cents||!Number.isFinite(expiry)||expiry<=Date.now()||expiry>Date.now()+90*24*60*60*1000)
     return res.status(400).json({error:'INVALID_OFFER',message:'A oferta deve ser menor que o preço normal e vencer em até 90 dias.'});
   db.prepare('UPDATE products SET offer_price_cents=?,offer_expires_at=? WHERE id=?').run(offer,new Date(expiry).toISOString(),id);
   auditAdmin(req,'product.offer.set','product',id,{offer_price_cents:offer,expires_at:new Date(expiry).toISOString()});
@@ -661,10 +671,12 @@ app.post('/api/orders', rateLimit('create-order',15,15*60*1000), (req, res) => {
         if(digital.length!==qty)throw new Error('DIGITAL_STOCK_UNAVAILABLE');
         const offerActive = product.offer_price_cents && product.offer_expires_at && Date.parse(product.offer_expires_at) > Date.now();
         const unitPrice = offerActive ? product.offer_price_cents : product.price_cents;
+        if (!Number.isSafeInteger(unitPrice) || unitPrice < MIN_PIX_CENTS || unitPrice > MAX_MONEY_CENTS) throw new Error('INVALID_PRICE');
         total += unitPrice * qty;
+        if (!Number.isSafeInteger(total) || total > MAX_MONEY_CENTS) throw new Error('INVALID_TOTAL');
         lines.push({ product, qty, digital, unit_price_cents: unitPrice });
       }
-      if (total < 100 || total > 1000000) throw new Error('INVALID_TOTAL'); // AbacatePay Pix exige no mínimo R$ 1,00.
+      if (total < MIN_PIX_CENTS || total > MAX_MONEY_CENTS) throw new Error('INVALID_TOTAL');
       let discount=0;
       if(couponCode){
         const coupon=db.prepare("SELECT * FROM coupons WHERE code=? AND active=1 AND used_count+reserved_count<max_uses AND (expires_at IS NULL OR expires_at>=CURRENT_TIMESTAMP)").get(couponCode);
@@ -687,7 +699,7 @@ app.post('/api/orders', rateLimit('create-order',15,15*60*1000), (req, res) => {
         discount+=Math.floor(redeemedPoints/1000)*100;
         total-=Math.floor(redeemedPoints/1000)*100;
       } else if(req.body?.redeem_points){throw new Error('LOGIN_REQUIRED_FOR_POINTS')}
-      if (total < 100) throw new Error('INVALID_TOTAL'); // mínimo de R$ 1,00 exigido pelo Pix da AbacatePay.
+      if (!Number.isSafeInteger(total) || total < MIN_PIX_CENTS || total > MAX_MONEY_CENTS) throw new Error('INVALID_TOTAL');
       db.prepare('INSERT INTO orders(id,amount_cents,payer_email,access_token_hash,user_id,coupon_code,discount_cents,redeemed_points) VALUES(?,?,?,?,?,?,?,?)').run(orderId,total,email.trim().toLowerCase(),accessHash,buyer?.id||null,couponCode||null,discount,redeemedPoints);
       if(redeemedPoints)db.prepare("INSERT INTO point_redemptions(order_id,user_id,points,status) VALUES(?,?,?,'reserved')").run(orderId,buyer.id,redeemedPoints);
       for (const { product, qty, digital } of lines) {
@@ -706,7 +718,9 @@ app.post('/api/orders', rateLimit('create-order',15,15*60*1000), (req, res) => {
     const knownErrors = {
       OUT_OF_STOCK: 'Este produto está sem estoque disponível. O pedido e o QR Pix não podem ser criados até haver itens digitais disponíveis.',
       DIGITAL_STOCK_UNAVAILABLE: 'Não há códigos digitais livres suficientes para este pedido.',
-      INVALID_COUPON: 'O cupom informado não está ativo ou não tem mais usos disponíveis.'
+      INVALID_COUPON: 'O cupom informado não está ativo ou não tem mais usos disponíveis.',
+      INVALID_PRICE: 'O preço deste produto está fora do intervalo aceito para o Pix.',
+      INVALID_TOTAL: 'O total do pedido deve ser de pelo menos R$ 1,00 e caber no limite de armazenamento do sistema.'
     };
     const code = knownErrors[err.message] ? err.message : 'ORDER_REJECTED';
     res.status(knownErrors[err.message] ? 409 : 400).json({
