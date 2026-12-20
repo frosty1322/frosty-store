@@ -91,7 +91,7 @@ body{background:radial-gradient(ellipse at 50% -22%,#172a25 0,transparent 48%),#
 </main>
 <footer class="footer"><div class="wrap">© 2026 FROST STORE · <a href="#" onclick="alert('Adicione aqui seus Termos de Uso e Política de Reembolso.');return false" style="color:inherit">Termos de uso e reembolso</a><span style="float:right">Feito para gamers ❄</span></div></footer>
 
-<div class="overlay" id="cartModal"><div class="modal"><div class="modalhead"><h2>Seu carrinho</h2><button class="close" onclick="closeModal('cartModal')">×</button></div><div id="cartItems"></div><div class="total"><span>Total</span><span id="cartTotal">R$ 0,00</span></div><div class="notice">O pedido será calculado pelo servidor. O Pix será gerado pela AbacatePay no modo de teste após a configuração segura do servidor.</div><div class="formrow"><label>Cupom de desconto (opcional)</label><input id="checkoutCoupon" class="field" maxlength="24" placeholder="EX: FROST10"></div><div class="formrow"><label>Resgatar Frost Points (opcional)</label><input id="checkoutPoints" class="field" type="number" min="1000" step="1000" placeholder="Ex.: 1000"><small class="muted">1.000 FP = R$ 1,00 de desconto. É necessário estar conectado.</small></div><div class="formrow"><label>Seu e-mail</label><input id="checkoutEmail" class="field" type="email" autocomplete="email" placeholder="voce@email.com"></div><div id="checkoutStatus" class="muted" aria-live="polite"></div><div id="pixResult"></div><button class="btn primary" id="checkoutButton" style="width:100%" onclick="checkout()">Criar pedido e gerar Pix</button></div></div>
+<div class="overlay" id="cartModal"><div class="modal"><div class="modalhead"><h2>Seu carrinho</h2><button class="close" onclick="closeModal('cartModal')">×</button></div><div id="cartItems"></div><div class="total"><span>Total</span><span id="cartTotal">R$ 0,00</span></div><div class="notice">Ao finalizar, o servidor confere o estoque e calcula o total final. A AbacatePay gera um QR Pix exclusivo para esse pedido, com o mesmo valor do checkout.</div><div class="formrow"><label>Cupom de desconto (opcional)</label><input id="checkoutCoupon" class="field" maxlength="24" placeholder="EX: FROST10"></div><div class="formrow"><label>Resgatar Frost Points (opcional)</label><input id="checkoutPoints" class="field" type="number" min="1000" step="1000" placeholder="Ex.: 1000"><small class="muted">1.000 FP = R$ 1,00 de desconto. É necessário estar conectado.</small></div><div class="formrow"><label>Seu e-mail</label><input id="checkoutEmail" class="field" type="email" autocomplete="email" placeholder="voce@email.com"></div><div id="checkoutStatus" class="muted" aria-live="polite"></div><div id="pixResult"></div><button class="btn primary" id="checkoutButton" style="width:100%" onclick="checkout()">Finalizar compra e gerar QR Pix</button></div></div>
 <div class="overlay" id="loginModal"><div class="modal"><div class="modalhead"><h2>Conta FROST STORE</h2><button class="close" onclick="closeModal('loginModal')">×</button></div><div class="notice">Crie sua conta ou entre para acompanhar pedidos e acumular Frost Points em compras confirmadas.</div><div class="formrow"><label>Nome (somente no cadastro)</label><input id="authName" class="field" maxlength="80" placeholder="Seu nome"></div><div class="formrow"><label>E-mail</label><input id="authEmail" class="field" type="email" autocomplete="email" placeholder="voce@email.com"></div><div class="formrow"><label>Senha (mínimo 10 caracteres)</label><input id="authPassword" class="field" type="password" autocomplete="current-password" minlength="10" maxlength="200"></div><div class="actions"><button class="btn primary" onclick="accountAuth('login')">Entrar</button><button class="btn" onclick="accountAuth('register')">Criar conta</button></div><p id="authStatus" class="muted" aria-live="polite"></p></div></div><div class="overlay" id="profileModal"><div class="modal profile-modal"><div class="profile-top"><div class="profile-identity"><div class="profile-avatar">F</div><div><h2>Olá, Frostyznx.</h2><p>Seja bem-vindo(a) à sua conta da FROST STORE!</p><button class="btn small" style="margin-top:8px" onclick="toggleProfileBalance()">◉ <span id="balanceToggleText">Ocultar saldos</span></button></div></div><button class="profile-close" onclick="closeModal('profileModal')" aria-label="Fechar">×</button></div><div class="profile-layout"><aside class="profile-sidebar"><button class="profile-nav active" data-profile="summary" onclick="showProfileSection('summary',this)"><span class="navico">⌂</span>Resumo</button><button class="profile-nav" data-profile="notifications" onclick="showProfileSection('notifications',this)"><span class="navico">♧</span>Central de notificações</button><button class="profile-nav" data-profile="messages" onclick="showProfileSection('messages',this)"><span class="navico">▧</span>Central de mensagens</button><button class="profile-nav" data-profile="favorites" onclick="showProfileSection('favorites',this)"><span class="navico">♡</span>Favoritos</button><button class="profile-nav" data-profile="transactions" onclick="toggleTransactions(this)"><span class="navico">▤</span>Transações <span style="margin-left:auto">⌃</span></button><div id="transactionSubnav" class="profile-subnav" onclick="showProfileSection('credits',this)">Créditos</div><div class="profile-subnav" onclick="showProfileSection('frostpoints',this)">❄ Frost Points</div><div class="profile-subnav" onclick="showProfileSection('wallet',this)">Saldo</div></aside><section class="profile-content" id="profileContent"><h3>Resumo da conta</h3><p class="muted">Acompanhe suas informações e atividades na FROST STORE.</p><div class="profile-card"><span class="muted">Saldo disponível</span><div class="profile-balance" id="profileBalance">R$ 0,00</div><span class="muted">Saldo demonstrativo — créditos reais ainda não estão conectados.</span></div><div class="featuregrid"><div class="feature"><strong>0</strong><span class="muted">Notificações</span></div><div class="feature"><strong>0</strong><span class="muted">Mensagens</span></div><div class="feature"><strong>0</strong><span class="muted">Transações</span></div></div></section></div></div></div>
 <div class="overlay" id="detailModal"><div class="modal"><div class="modalhead"><h2 id="detailTitle">Produto</h2><button class="close" onclick="closeModal('detailModal')">×</button></div><div id="detailBody"></div></div></div>
 <div class="overlay" id="adminModal"><div class="modal"><div class="modalhead"><h2>❄ Painel administrativo</h2><button class="close" onclick="closeModal('adminModal')">×</button></div><div class="notice">Painel conectado ao servidor. Pedidos, estoque, produtos e relatórios são carregados do banco privado. O token administrativo permanece apenas na memória desta aba.</div><section class="feature" style="margin:14px 0"><h3>🔐 Autorizações de dispositivos</h3><p class="muted">Novos dispositivos só entram depois de serem aprovados neste painel, aberto em um dispositivo já autorizado.</p><h4>Solicitações pendentes</h4><div id="adminDeviceRequests" class="adminlist">Carregando solicitações...</div><h4>Dispositivos autorizados</h4><div id="adminTrustedDevices" class="adminlist">Carregando dispositivos...</div><button class="btn small" onclick="refreshAdminDeviceAccess()">Atualizar autorizações</button></section><div class="featuregrid" style="margin:14px 0"><div class="feature"><span class="muted">Produtos cadastrados</span><strong id="adminProductCount">0</strong></div><div class="feature"><span class="muted">Unidades em estoque</span><strong id="adminStockCount">0</strong></div><div class="feature"><span class="muted">Valor do estoque</span><strong id="adminStockValue">R$ 0,00</strong></div></div><div class="featuregrid" style="margin:14px 0" id="adminSalesStats"><div class="feature"><span class="muted">Faturamento confirmado</span><strong id="adminRevenue">R$ 0,00</strong></div><div class="feature"><span class="muted">Pedidos pagos</span><strong id="adminPaidOrders">0</strong></div><div class="feature"><span class="muted">Pedidos pendentes</span><strong id="adminPendingOrders">0</strong></div><div class="feature"><span class="muted">Total de pedidos</span><strong id="adminTotalOrders">0</strong></div><div class="feature"><span class="muted">Ticket médio</span><strong id="adminAverageTicket">R$ 0,00</strong></div><div class="feature"><span class="muted">Pedidos não aprovados</span><strong id="adminFailedOrders">0</strong></div></div><h3>Últimos pedidos</h3><div id="adminRecentOrders" class="adminlist">Carregando pedidos...</div><h3 style="margin-top:24px">Gerenciar pedidos</h3><div class="toolbar"><select id="adminOrderStatus" class="field" onchange="refreshAdminOrders()"><option value="">Todos os status</option><option value="pending">Pendentes</option><option value="paid">Pagos</option><option value="rejected">Rejeitados</option><option value="cancelled">Cancelados</option></select><button class="btn small" onclick="refreshAdminOrders()">Atualizar pedidos</button></div><div id="adminOrdersList" class="adminlist">Carregando...</div><div id="adminOrderDetail" class="feature hidden"></div><h3 style="margin-top:24px">Adicionar produto</h3><div class="grid" style="grid-template-columns:repeat(2,minmax(0,1fr));gap:10px"><div class="formrow"><label>Nome do produto</label><input id="newName" class="field" placeholder="Ex.: Key Steam surpresa"></div><div class="formrow"><label>Categoria</label><select id="newCat" class="field"><option>Steam</option><option>Roblox</option></select></div><div class="formrow"><label>Preço (R$ 5 a R$ 100)</label><input id="newPrice" class="field" type="number" min="5" max="100" step="0.01" placeholder="19.90"></div><div class="formrow"><label>Estoque inicial</label><input id="newStock" class="field" type="number" min="0" step="1" value="0"><small class="muted">Para entrega digital, crie o produto com zero e depois adicione os códigos.</small></div><div class="formrow"><label>Ícone (emoji)</label><input id="newIcon" class="field" maxlength="8" placeholder="🎮"></div><div class="formrow"><label>Descrição</label><input id="newDesc" class="field" placeholder="Detalhes e condições do produto"></div></div><button class="btn primary" onclick="addProduct()">＋ Adicionar produto</button><h3 style="margin-top:24px">Gerenciar catálogo</h3><input id="adminSearch" class="field" style="width:100%;margin-bottom:10px" placeholder="Buscar produto no painel..." oninput="refreshAdminList()"><div id="adminList"></div><section class="feature" style="margin-top:18px">
@@ -312,34 +312,112 @@ async function loadProductReviews(id){const host=document.getElementById('produc
 async function submitProductReview(id){const order_id=document.getElementById('reviewOrder')?.value,rating=Number(document.getElementById('reviewRating')?.value),comment=document.getElementById('reviewComment')?.value||'';try{const response=await fetch('/api/reviews',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({product_id:id,order_id,rating,comment})});const data=await response.json().catch(()=>({}));if(!response.ok)throw new Error(data.error||'Não foi possível enviar.');await loadProductReviews(id);alert('Avaliação enviada!')}catch(e){alert(e.message)}}
 function detail(id){let p=products.find(x=>x.id===id);if(!p)return;document.getElementById('detailTitle').textContent=p.name;document.getElementById('detailBody').innerHTML=`<div class="thumb" style="height:260px;border-radius:13px;overflow:hidden">${p.image_data?`<img src="${p.image_data}" alt="${escapeReviewText(p.name)}" style="width:100%;height:100%;object-fit:contain">`:escapeReviewText(p.icon)}</div><p class="tag">${escapeReviewText(p.cat)}${p.featured?' · Produto em destaque':''}</p><h2>${escapeReviewText(p.name)}</h2><p style="white-space:pre-wrap">${escapeReviewText(p.desc||'Consulte as condições do produto antes da compra.')}</p><p>${p.offer_price_cents?`<s class="muted">${money(p.base_price)}</s> <b class="price">${money(p.price)}</b>`:`<b class="price">${money(p.price)}</b>`} · ${p.stock} disponível(is)</p>${p.offer_expires_at?`<p class="muted">Oferta válida até ${new Date(p.offer_expires_at).toLocaleString('pt-BR')}.</p>`:''}<p class="muted">Confira região, ativação, conteúdo, restrições e condições específicas antes de finalizar a compra.</p><button class="btn primary" ${p.stock<1?'disabled':''} onclick="addCart(${p.id});closeModal('detailModal');openCart()">Adicionar ao carrinho</button><div id="productReviews" style="margin-top:20px"></div>`;show('detailModal');try{history.pushState({productId:id},'', '?produto='+encodeURIComponent(id))}catch(_e){}loadProductReviews(id)}
 let activeOrder=null;
+let checkoutInProgress=false;
 async function checkout(){
- if(!catalogLoaded||!cart.length){alert('Catálogo indisponível ou carrinho vazio.');return}
- if(cart.some(item=>{const p=products.find(product=>product.id===item.id);return !p||Number(p.stock)<item.qty})){
-  alert('Há produtos sem estoque no carrinho. Eles podem ficar no carrinho, mas não podem ser comprados até que haja unidades disponíveis.');
+ const button=document.getElementById('checkoutButton');
+ const status=document.getElementById('checkoutStatus');
+ const result=document.getElementById('pixResult');
+ if(checkoutInProgress)return;
+ if(!catalogLoaded||!cart.length){status.textContent='O catálogo não carregou ou o carrinho está vazio.';return}
+ const unavailable=cart.find(item=>{const p=products.find(product=>product.id===item.id);return !p||Number(p.stock)<item.qty});
+ if(unavailable){
+  const product=products.find(p=>p.id===unavailable.id);
+  status.textContent=(product?.name||'Um produto do carrinho')+' está sem estoque. O QR Pix só é gerado depois que o pedido pode ser reservado.';
   return;
  }
  const email=document.getElementById('checkoutEmail').value.trim();
- const status=document.getElementById('checkoutStatus'),result=document.getElementById('pixResult');
- if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)){alert('Confira seu e-mail.');return}
- status.textContent='Criando pedido no servidor...';result.innerHTML='';
+ if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)){status.textContent='Informe um e-mail válido para continuar.';return}
+ checkoutInProgress=true;
+ if(button){button.disabled=true;button.textContent='Preparando Pix...'}
+ status.textContent='Criando seu pedido e calculando o total no servidor...';
+ result.innerHTML='';
+ let orderCreated=false;
  try{
-  const orderResponse=await fetch('/api/orders',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({email,coupon_code:document.getElementById('checkoutCoupon')?.value.trim()||'',redeem_points:Number(document.getElementById('checkoutPoints')?.value||0),items:cart.map(x=>({id:x.id,qty:x.qty}))})});
-  const order=await orderResponse.json();
-  if(!orderResponse.ok)throw new Error(order.message||order.error||'Não foi possível criar o pedido.');
+  const orderResponse=await fetch('/api/orders',{
+   method:'POST',
+   headers:{'Content-Type':'application/json'},
+   cache:'no-store',
+   body:JSON.stringify({
+    email,
+    coupon_code:document.getElementById('checkoutCoupon')?.value.trim()||'',
+    redeem_points:Number(document.getElementById('checkoutPoints')?.value||0),
+    items:cart.map(x=>({id:x.id,qty:x.qty}))
+   })
+  });
+  const order=await orderResponse.json().catch(()=>({}));
+  if(!orderResponse.ok)throw new Error(order.message||({
+   OUT_OF_STOCK:'Produto sem estoque disponível.',
+   DIGITAL_STOCK_UNAVAILABLE:'Não há itens digitais disponíveis suficientes para este pedido.',
+   CHECKOUT_NOT_CONFIGURED:'O Pix ainda não está habilitado no servidor.'
+  }[order.error])||'Não foi possível criar o pedido.');
+  if(!order.order_id||!order.access_token)throw new Error('O servidor não retornou os dados de acesso do pedido.');
+  orderCreated=true;
   activeOrder={id:order.order_id,token:order.access_token};
-  status.textContent='Pedido criado. Solicitando Pix à AbacatePay...';
-  const pixResponse=await fetch('/api/orders/'+encodeURIComponent(order.order_id)+'/pix',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});
-  const pix=await pixResponse.json();
-  if(!pixResponse.ok)throw new Error(pix.message||pix.error||'Não foi possível gerar o Pix.');
+  status.textContent='Pedido criado. Gerando QR Pix no valor de '+money(order.amount)+'...';
+
+  const pixResponse=await fetch('/api/orders/'+encodeURIComponent(order.order_id)+'/pix',{
+   method:'POST',
+   headers:{'Content-Type':'application/json'},
+   cache:'no-store',
+   body:'{}'
+  });
+  const pix=await pixResponse.json().catch(()=>({}));
+  if(!pixResponse.ok)throw new Error(pix.message||pix.error||'A AbacatePay não conseguiu gerar o QR Pix.');
+  const qrCode=String(pix.qr_code||'').trim();
+  const rawImage=String(pix.qr_code_base64||'').trim();
+  const imageSource=rawImage.startsWith('data:image/')?rawImage:'data:image/png;base64,'+rawImage;
+  if(!qrCode||!/^data:image\/(?:png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(imageSource)){
+   throw new Error('A AbacatePay não retornou o QR Code e o código Pix completos. Não tente criar outro pedido; verifique o pedido '+order.order_id+'.');
+  }
+
+  result.innerHTML=
+   '<section class="feature" style="margin-top:14px;text-align:center">'+
+    '<div class="eyebrow">PAGAMENTO DO PEDIDO</div>'+
+    '<h3 style="margin:8px 0">Escaneie o QR Code Pix</h3>'+
+    '<p class="muted">Pedido '+escapeReviewText(order.order_id)+'</p>'+
+    '<strong class="price">'+money(order.amount)+'</strong>'+
+    '<img alt="QR Code Pix do pedido" src="'+imageSource+'" style="display:block;width:min(260px,100%);margin:16px auto;background:#fff;padding:10px;border-radius:12px">'+
+    '<label for="checkoutPixCode" style="display:block;text-align:left">Pix copia e cola</label>'+
+    '<textarea class="field" id="checkoutPixCode" readonly rows="4" style="width:100%;margin-top:6px">'+escapeReviewText(qrCode)+'</textarea>'+
+    '<button class="btn primary small" style="margin-top:10px" onclick="copyCheckoutPixCode()">Copiar código Pix</button>'+
+    (pix.expires_at?'<p class="muted">Este QR expira em '+new Date(pix.expires_at).toLocaleString('pt-BR')+'</p>':'')+
+    '<p class="muted">O pedido só será confirmado após a AbacatePay confirmar o pagamento.</p>'+
+   '</section>';
   cart=[];saveCart();updateCart();
-  const qrImage=String(pix.qr_code_base64||'');
-  result.innerHTML=(qrImage?'<img alt="QR Code Pix" style="display:block;max-width:240px;width:100%;margin:14px auto" src="'+(qrImage.startsWith('data:image/')?qrImage:'data:image/png;base64,'+qrImage)+'">':'')+
-   (pix.qr_code?'<textarea class="field" id="pixCopy" readonly style="width:100%;min-height:90px">'+pix.qr_code+'</textarea><button class="btn small" onclick="navigator.clipboard.writeText(document.getElementById(\'pixCopy\').value)">Copiar código Pix</button>':'')+
-   (pix.expires_at?'<p class="muted">Pix válido até '+new Date(pix.expires_at).toLocaleString('pt-BR')+'</p>':'')+
-   '<p class="muted">Pagamento processado pela AbacatePay em ambiente de teste.</p>';
-  status.textContent='Pedido '+order.order_id+' criado. Aguardando confirmação do pagamento...';
+  status.textContent='QR Pix gerado para o pedido. Aguardando confirmação do pagamento...';
   pollOrderStatus();
- }catch(error){status.textContent='Checkout não concluído: '+error.message;}
+ }catch(error){
+  status.textContent=(orderCreated
+   ? 'O pedido '+activeOrder.id+' foi criado, mas o QR não foi concluído: '
+   : 'Não foi possível iniciar a compra: ')+error.message+
+   (orderCreated?' Não crie outro pedido antes de conferir este.':'');
+  if(orderCreated)pollOrderStatus();
+ }finally{
+  checkoutInProgress=false;
+  if(button){
+   button.textContent='Criar pedido e gerar Pix';
+   const stillHasCart=cart.length>0;
+   button.disabled=orderCreated||!stillHasCart||cart.some(item=>{
+    const p=products.find(product=>product.id===item.id);
+    return !p||Number(p.stock)<item.qty;
+   });
+  }
+ }
+}
+async function copyCheckoutPixCode(){
+ const field=document.getElementById('checkoutPixCode');
+ const status=document.getElementById('checkoutStatus');
+ if(!field)return;
+ try{
+  await navigator.clipboard.writeText(field.value);
+  if(status)status.textContent='Código Pix copiado. Abra o aplicativo do banco e confira o valor antes de pagar.';
+ }catch(_error){
+  field.focus();field.select();
+  const copied=document.execCommand('copy');
+  if(status)status.textContent=copied
+   ? 'Código Pix copiado. Abra o aplicativo do banco e confira o valor antes de pagar.'
+   : 'Selecione o código acima e copie manualmente.';
+ }
 }
 async function pollOrderStatus(){
  if(!activeOrder)return;
