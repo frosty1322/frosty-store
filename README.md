@@ -55,9 +55,9 @@ A conta de vendedor e credenciais de produção devem ser configuradas por um re
 ## Limitações atuais
 
 - O login/cadastro e as APIs de conta estão conectados, mas ainda não há recuperação de senha, verificação de e-mail, login Google nem proteção antiabuso/rate limit completa.
-- A API de avaliações existe, mas o formulário visual para enviar avaliações ainda precisa ser adicionado ao detalhe do produto.
+- O formulário de avaliações fica nos detalhes do produto e só aparece para clientes autenticados com compra paga elegível.
 - Cupons podem ser criados e ativados/desativados no painel; o cliente pode inserir o código no checkout.
-- Não existe carteira de dinheiro real. O saldo em reais continua desativado; Frost Points são recompensa promocional e não equivalem a dinheiro.
+- Não existe carteira de dinheiro real. O saldo em reais continua desativado; Frost Points são recompensa promocional e não equivalem a dinheiro. O resgate de pontos reduz o valor do pedido no checkout.
 - Backup automático externo ainda precisa ser configurado no provedor/armazenamento privado.
 - O código de pagamento ainda precisa de revisão de conformidade com a documentação atual do Mercado Pago e teste Sandbox completo.
 
