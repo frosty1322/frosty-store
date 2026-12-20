@@ -23,13 +23,20 @@ try {
     db.exec('ALTER TABLE products ADD CONSTRAINT products_price_cents_minimum_check CHECK (price_cents >= 100)');
     db.prepare('INSERT INTO app_migrations(name) VALUES(?)').run('flexible_product_prices_v1');
   }
+  const manualStockMigration = db.prepare("SELECT name FROM app_migrations WHERE name='manual_numeric_stock_v1'").get();
+  if (!manualStockMigration) {
+    db.exec("ALTER TABLE orders ADD COLUMN IF NOT EXISTS fulfillment_status TEXT NOT NULL DEFAULT 'not_paid'");
+    db.exec('ALTER TABLE orders ADD COLUMN IF NOT EXISTS fulfilled_at TIMESTAMPTZ');
+    db.exec("UPDATE orders SET fulfillment_status=CASE WHEN EXISTS (SELECT 1 FROM digital_inventory d WHERE d.order_id=orders.id AND d.status='delivered') THEN 'delivered' ELSE 'manual_pending' END WHERE status='paid' AND fulfillment_status='not_paid'");
+    db.prepare("INSERT INTO app_migrations(name) VALUES('manual_numeric_stock_v1')").run();
+  }
   db.exec('COMMIT');
 } catch (error) {
   try { db.exec('ROLLBACK'); } catch (_) {}
   throw error;
 }
 
-// Estoque público é sempre derivado dos códigos digitais realmente disponíveis.
+// O estoque manual em products.stock é a fonte oficial; não recalcular pela tabela digital_inventory.
 db.prepare("UPDATE products SET active=0 WHERE name IN (?,?,?,?,?,?)").run(
   'Key Steam Aleatória','Key Steam Aleatória • Surpresa','Key Steam Aleatória • Premium',
   'Conta Blox Fruits • Exemplo','Conta Blox Fruits • Especial','Key Steam Aleatória • Deluxe'
@@ -44,7 +51,6 @@ const existingFeaturedSetup = db.transaction(() => {
   db.prepare("INSERT INTO app_migrations(name) VALUES('existing_products_featured_v1')").run();
 });
 existingFeaturedSetup();
-db.prepare("UPDATE products SET stock=(SELECT COUNT(*) FROM digital_inventory WHERE product_id=products.id AND status='available')").run();
 
 app.disable('x-powered-by');
 // Render termina TLS no proxy; confiar somente no primeiro salto para obter IP e HTTPS reais.
@@ -302,38 +308,21 @@ app.get('/api/products', (_req, res) => {
 
 // Catálogo só pode ser alterado por chamada autenticada do servidor/painel administrativo seguro.
 app.post('/api/admin/products', adminOnly, (req, res) => {
-  const { name, cat, price, icon = '🎮', desc = '' } = req.body || {};
+  const { name, cat, price, stock = 0, icon = '🎮', desc = '' } = req.body || {};
   const priceCents = cents(price);
-  const items = req.body?.items === undefined ? [] : req.body.items;
   if (typeof name !== 'string' || !name.trim() || name.length > 120 ||
       !['Steam','Roblox'].includes(cat) || !Number.isSafeInteger(priceCents) ||
       priceCents < MIN_PIX_CENTS || priceCents > MAX_MONEY_CENTS ||
-      !Array.isArray(items) || items.length > 100 ||
-      !items.every(v => typeof v === 'string' && v.trim().length >= 4 && v.trim().length <= 500) ||
-      (req.body?.stock !== undefined && req.body.stock !== 0) ||
+      !Number.isSafeInteger(stock) || stock < 0 || stock > 1000000 ||
       typeof icon !== 'string' || typeof desc !== 'string') {
-    return res.status(400).json({ error: 'INVALID_PRODUCT_OR_STOCK', message: 'Informe nome, categoria, preço e até 100 códigos digitais reais (um por linha). O estoque é calculado pelos códigos cadastrados.' });
+    return res.status(400).json({ error: 'INVALID_PRODUCT', message: 'Informe nome, categoria, preço e estoque numérico entre 0 e 1.000.000.' });
   }
-  try {
-    const create = db.transaction(() => {
-      const result = db.prepare('INSERT INTO products(name,category,price_cents,icon,description,stock,featured) VALUES(?,?,?,?,?,?,1)')
-        .run(name.trim(), cat, priceCents, icon.slice(0,12), desc.slice(0,2000), 0);
-      const productId = result.lastInsertRowid;
-      if (items.length) {
-        const add = db.prepare('INSERT INTO digital_inventory(product_id,secret) VALUES(?,?)');
-        items.forEach(value => add.run(productId, value.trim()));
-      }
-      const available = db.prepare("SELECT COUNT(*) AS n FROM digital_inventory WHERE product_id=? AND status='available'").get(productId).n;
-      db.prepare('UPDATE products SET stock=? WHERE id=?').run(available, productId);
-      return { id: productId, available };
-    });
-    const created = create();
-    auditAdmin(req,'product.create','product',created.id,{category:cat,price_cents:priceCents,initial_stock:created.available});
-    res.status(201).json({ id: created.id, added: items.length, available: created.available });
-  } catch (_error) {
-    res.status(409).json({ error: 'DUPLICATE_OR_INVALID_ITEM', message: 'Um ou mais códigos são inválidos ou já estão cadastrados. Nenhum estoque foi adicionado.' });
-  }
+  const result = db.prepare('INSERT INTO products(name,category,price_cents,icon,description,stock,featured) VALUES(?,?,?,?,?,?,1)')
+    .run(name.trim(), cat, priceCents, icon.slice(0,12), desc.slice(0,2000), stock);
+  auditAdmin(req,'product.create','product',result.lastInsertRowid,{category:cat,price_cents:priceCents,stock});
+  res.status(201).json({ id: result.lastInsertRowid, stock });
 });
+
 
 app.patch('/api/admin/products/:id', adminOnly, (req, res) => {
   const id = Number(req.params.id);
@@ -342,35 +331,20 @@ app.patch('/api/admin/products/:id', adminOnly, (req, res) => {
   const name = req.body.name === undefined ? p.name : String(req.body.name).trim();
   const cat = req.body.cat === undefined ? p.category : req.body.cat;
   const price = req.body.price === undefined ? p.price_cents : cents(req.body.price);
+  const stock = req.body.stock === undefined ? p.stock : req.body.stock;
   const icon = req.body.icon === undefined ? p.icon : String(req.body.icon);
   const desc = req.body.desc === undefined ? p.description : String(req.body.desc);
-  const items = req.body.digital_items === undefined ? [] : req.body.digital_items;
   if (!name || name.length > 120 || !['Steam','Roblox'].includes(cat) ||
       !Number.isSafeInteger(price) || price < MIN_PIX_CENTS || price > MAX_MONEY_CENTS ||
-      !Array.isArray(items) || items.length > 100 ||
-      !items.every(v => typeof v === 'string' && v.trim().length >= 4 && v.trim().length <= 500) ||
-      req.body.stock !== undefined) {
-    return res.status(400).json({ error: 'INVALID_PRODUCT_OR_STOCK', message: 'Confira os dados. Para aumentar o estoque, adicione códigos digitais reais no campo de estoque desta edição.' });
+      !Number.isSafeInteger(stock) || stock < 0 || stock > 1000000) {
+    return res.status(400).json({ error: 'INVALID_PRODUCT', message: 'O preço deve ser de pelo menos R$ 1,00 e o estoque um número entre 0 e 1.000.000.' });
   }
-  try {
-    const update = db.transaction(() => {
-      db.prepare('UPDATE products SET name=?,category=?,price_cents=?,icon=?,description=? WHERE id=?')
-        .run(name,cat,price,icon.slice(0,12),desc.slice(0,2000),id);
-      if (items.length) {
-        const add = db.prepare('INSERT INTO digital_inventory(product_id,secret) VALUES(?,?)');
-        items.forEach(value => add.run(id, value.trim()));
-      }
-      const available = db.prepare("SELECT COUNT(*) AS n FROM digital_inventory WHERE product_id=? AND status='available'").get(id).n;
-      db.prepare('UPDATE products SET stock=? WHERE id=?').run(available,id);
-      return available;
-    });
-    const available = update();
-    auditAdmin(req,'product.update','product',id,{category:cat,price_cents:price,inventory_added:items.length,available});
-    res.json({ ok:true, added:items.length, available });
-  } catch (_error) {
-    res.status(409).json({ error:'DUPLICATE_OR_INVALID_ITEM', message:'Um ou mais códigos são inválidos ou já estão cadastrados. As alterações não foram aplicadas.' });
-  }
+  db.prepare('UPDATE products SET name=?,category=?,price_cents=?,stock=?,icon=?,description=? WHERE id=?')
+    .run(name,cat,price,stock,icon.slice(0,12),desc.slice(0,2000),id);
+  auditAdmin(req,'product.update','product',id,{category:cat,price_cents:price,stock});
+  res.json({ ok: true, stock });
 });
+
 
 app.put('/api/admin/products/:id/image',adminOnly,(req,res)=>{
   const id=Number(req.params.id),product=db.prepare('SELECT id FROM products WHERE id=? AND active=1').get(id);
@@ -418,6 +392,42 @@ app.delete('/api/admin/products/:id', adminOnly, (req, res) => {
 });
 
 
+// Gerenciamento administrativo de pedidos e confirmação de entrega manual.
+app.get('/api/admin/orders',adminOnly,(req,res)=>{
+  const status=String(req.query.status||'').trim();
+  const allowed=['pending','paid','rejected','cancelled'];
+  if(status&&!allowed.includes(status))return res.status(400).json({error:'INVALID_STATUS'});
+  const sql="SELECT o.id,o.status,o.fulfillment_status,o.payer_email,o.created_at,o.paid_at,o.amount_cents,COALESCE(SUM(i.quantity),0) AS units FROM orders o LEFT JOIN order_items i ON i.order_id=o.id "+(status?'WHERE o.status=? ':'')+"GROUP BY o.id ORDER BY o.created_at DESC LIMIT 100";
+  const rows=db.prepare(sql).all(...(status?[status]:[]));
+  res.set('Cache-Control','no-store').json({orders:rows.map(o=>({...o,amount:Number(money(o.amount_cents)),amount_cents:undefined}))});
+});
+app.get('/api/admin/orders/:id',adminOnly,(req,res)=>{
+  const order=db.prepare('SELECT * FROM orders WHERE id=?').get(req.params.id);
+  if(!order)return res.sendStatus(404);
+  const items=db.prepare('SELECT product_id,product_name,unit_price_cents,quantity FROM order_items WHERE order_id=? ORDER BY id').all(order.id)
+    .map(i=>({...i,unit_price:Number(money(i.unit_price_cents)),unit_price_cents:undefined}));
+  res.set('Cache-Control','no-store').json({...order,amount:Number(money(order.amount_cents)),amount_cents:undefined,items});
+});
+app.post('/api/admin/orders/:id/mark-delivered',adminOnly,(req,res)=>{
+  const orderId=String(req.params.id);
+  try{
+    const result=db.transaction(()=>{
+      const order=db.prepare('SELECT status,fulfillment_status FROM orders WHERE id=?').get(orderId);
+      if(!order)return 'NOT_FOUND';
+      if(order.status!=='paid')return 'NOT_PAID';
+      if(order.fulfillment_status==='delivered')return 'ALREADY_DELIVERED';
+      if(order.fulfillment_status!=='manual_pending')return 'NOT_MANUAL_PENDING';
+      const changed=db.prepare("UPDATE orders SET fulfillment_status='delivered',fulfilled_at=CURRENT_TIMESTAMP WHERE id=? AND status='paid' AND fulfillment_status='manual_pending'").run(orderId);
+      return changed.changes===1?'DELIVERED':'CONFLICT';
+    })();
+    if(result==='NOT_FOUND')return res.sendStatus(404);
+    if(result==='NOT_PAID')return res.status(409).json({error:'ORDER_NOT_PAID',message:'Só é possível marcar a entrega depois da confirmação do pagamento.'});
+    if(result==='NOT_MANUAL_PENDING')return res.status(409).json({error:'NOT_MANUAL_PENDING'});
+    if(result==='CONFLICT')return res.status(409).json({error:'FULFILLMENT_CONFLICT'});
+    auditAdmin(req,'order.manual_delivery_completed','order',orderId);
+    res.json({ok:true,fulfillment_status:'delivered',already_delivered:result==='ALREADY_DELIVERED'});
+  }catch(_error){res.status(500).json({error:'FULFILLMENT_UPDATE_FAILED'});}
+});
 // Resumo financeiro e operacional privado do painel administrativo.
 app.get('/api/admin/stats', adminOnly, (_req, res) => {
   const orders = db.prepare(`
@@ -447,19 +457,14 @@ app.get('/api/admin/stats', adminOnly, (_req, res) => {
 
 app.get('/api/admin/products',adminOnly,(_req,res)=>{
   const rows=db.prepare(`SELECT p.id,p.name,p.category AS cat,p.price_cents,p.icon,p.description AS "desc",p.stock,p.active,
-    COALESCE(SUM(CASE WHEN d.status='available' THEN 1 ELSE 0 END),0) AS available_codes,
-    COALESCE(SUM(CASE WHEN d.status='reserved' THEN 1 ELSE 0 END),0) AS reserved_codes,
-    COALESCE(SUM(CASE WHEN d.status='delivered' THEN 1 ELSE 0 END),0) AS delivered_codes
-    ,p.image_data,p.featured,p.offer_price_cents,p.offer_expires_at
-    FROM products p LEFT JOIN digital_inventory d ON d.product_id=p.id GROUP BY p.id ORDER BY p.id DESC`).all();
+    p.stock AS available_codes,0 AS reserved_codes,0 AS delivered_codes,
+    p.image_data,p.featured,p.offer_price_cents,p.offer_expires_at
+    FROM products p ORDER BY p.id DESC`).all();
   res.set('Cache-Control','no-store').json(rows.map(p=>({...p,price:Number(money(p.price_cents)),price_cents:undefined})));
 });
 app.get('/api/admin/inventory',adminOnly,(_req,res)=>{
-  const rows=db.prepare(`SELECT p.id,p.name,p.category AS cat,p.stock,
-    COALESCE(SUM(CASE WHEN d.status='available' THEN 1 ELSE 0 END),0) AS available,
-    COALESCE(SUM(CASE WHEN d.status='reserved' THEN 1 ELSE 0 END),0) AS reserved,
-    COALESCE(SUM(CASE WHEN d.status='delivered' THEN 1 ELSE 0 END),0) AS delivered
-    FROM products p LEFT JOIN digital_inventory d ON d.product_id=p.id WHERE p.active=1 GROUP BY p.id ORDER BY p.name`).all();
+  const rows=db.prepare(`SELECT p.id,p.name,p.category AS cat,p.stock,p.stock AS available,0 AS reserved,0 AS delivered
+    FROM products p WHERE p.active=1 ORDER BY p.name`).all();
   res.set('Cache-Control','no-store').json(rows);
 });
 app.get('/api/admin/reports',adminOnly,(req,res)=>{
@@ -587,14 +592,12 @@ app.post('/api/orders', rateLimit('create-order',15,15*60*1000), (req, res) => {
       for (const [id, qty] of normalized) {
         const product = db.prepare('SELECT * FROM products WHERE id=? AND active=1').get(id);
         if (!product || product.stock < qty) throw new Error('OUT_OF_STOCK');
-        const digital=db.prepare("SELECT id FROM digital_inventory WHERE product_id=? AND status='available' ORDER BY id LIMIT ?").all(id,qty);
-        if(digital.length!==qty)throw new Error('DIGITAL_STOCK_UNAVAILABLE');
         const offerActive = product.offer_price_cents && product.offer_expires_at && Date.parse(product.offer_expires_at) > Date.now();
         const unitPrice = offerActive ? product.offer_price_cents : product.price_cents;
         if (!Number.isSafeInteger(unitPrice) || unitPrice < MIN_PIX_CENTS || unitPrice > MAX_MONEY_CENTS) throw new Error('INVALID_PRICE');
         total += unitPrice * qty;
         if (!Number.isSafeInteger(total) || total > MAX_MONEY_CENTS) throw new Error('INVALID_TOTAL');
-        lines.push({ product, qty, digital, unit_price_cents: unitPrice });
+        lines.push({ product, qty, unit_price_cents: unitPrice });
       }
       if (total < MIN_PIX_CENTS || total > MAX_MONEY_CENTS) throw new Error('INVALID_TOTAL');
       let discount=0;
@@ -622,11 +625,9 @@ app.post('/api/orders', rateLimit('create-order',15,15*60*1000), (req, res) => {
       if (!Number.isSafeInteger(total) || total < MIN_PIX_CENTS || total > MAX_MONEY_CENTS) throw new Error('INVALID_TOTAL');
       db.prepare('INSERT INTO orders(id,amount_cents,payer_email,access_token_hash,user_id,coupon_code,discount_cents,redeemed_points) VALUES(?,?,?,?,?,?,?,?)').run(orderId,total,email.trim().toLowerCase(),accessHash,buyer?.id||null,couponCode||null,discount,redeemedPoints);
       if(redeemedPoints)db.prepare("INSERT INTO point_redemptions(order_id,user_id,points,status) VALUES(?,?,?,'reserved')").run(orderId,buyer.id,redeemedPoints);
-      for (const { product, qty, digital } of lines) {
+      for (const { product, qty } of lines) {
         const changed = db.prepare('UPDATE products SET stock=stock-? WHERE id=? AND stock>=?').run(qty, product.id, qty);
         if (changed.changes !== 1) throw new Error('OUT_OF_STOCK');
-        const reserve=db.prepare("UPDATE digital_inventory SET status='reserved',order_id=? WHERE id=? AND status='available'");
-        digital.forEach(item=>{if(reserve.run(orderId,item.id).changes!==1)throw new Error('DIGITAL_STOCK_UNAVAILABLE')});
       }
       const addLine = db.prepare('INSERT INTO order_items(order_id,product_id,product_name,unit_price_cents,quantity) VALUES(?,?,?,?,?)');
       lines.forEach(({product,qty,unit_price_cents}) => addLine.run(orderId,product.id,product.name,unit_price_cents,qty));
@@ -636,8 +637,7 @@ app.post('/api/orders', rateLimit('create-order',15,15*60*1000), (req, res) => {
     res.status(201).json({ order_id: orderId, access_token: accessToken, amount: Number(money(total)), currency: 'BRL', status: 'pending' });
   } catch (err) {
     const knownErrors = {
-      OUT_OF_STOCK: 'Este produto está sem estoque disponível. O pedido e o QR Pix não podem ser criados até haver itens digitais disponíveis.',
-      DIGITAL_STOCK_UNAVAILABLE: 'Não há códigos digitais livres suficientes para este pedido.',
+      OUT_OF_STOCK: 'Este produto está sem estoque disponível. O pedido e o QR Pix não podem ser criados até que você atualize a quantidade no painel.',
       INVALID_COUPON: 'O cupom informado não está ativo ou não tem mais usos disponíveis.',
       INVALID_PRICE: 'O preço deste produto está fora do intervalo aceito para o Pix.',
       INVALID_TOTAL: 'O total do pedido deve ser de pelo menos R$ 1,00 e caber no limite de armazenamento do sistema.'
@@ -734,8 +734,9 @@ function confirmPaidOrderFromProvider(orderId, paymentId) {
     const current = db.prepare('SELECT status,payment_id FROM orders WHERE id=?').get(orderId);
     if (!current || current.status !== 'pending' || String(current.payment_id || '') !== String(paymentId)) return false;
 
-    db.prepare("UPDATE orders SET status='paid',paid_at=CURRENT_TIMESTAMP WHERE id=? AND status='pending' AND payment_id=?")
-      .run(orderId, String(paymentId));
+    const reservedDigital = db.prepare("SELECT COUNT(*) AS n FROM digital_inventory WHERE order_id=? AND status='reserved'").get(orderId).n;
+    db.prepare("UPDATE orders SET status='paid',paid_at=CURRENT_TIMESTAMP,fulfillment_status=? WHERE id=? AND status='pending' AND payment_id=?")
+      .run(reservedDigital>0?'delivered':'manual_pending',orderId, String(paymentId));
     db.prepare("UPDATE digital_inventory SET status='delivered' WHERE order_id=? AND status='reserved'").run(orderId);
 
     const paidOrder = db.prepare('SELECT user_id,amount_cents,coupon_code FROM orders WHERE id=?').get(orderId);
@@ -793,8 +794,9 @@ app.post('/api/abacatepay/webhook', rateLimit('abacatepay-webhook',120,60*1000),
         const current = db.prepare('SELECT status,payment_id FROM orders WHERE id=?').get(order.id);
         if (!current || current.status !== 'pending' ||
             (current.payment_id && String(current.payment_id) !== String(charge.id))) return false;
-        db.prepare('UPDATE orders SET payment_id=?,status=\'paid\',paid_at=CURRENT_TIMESTAMP WHERE id=? AND status=\'pending\'')
-          .run(String(charge.id), order.id);
+        const reservedDigital = db.prepare("SELECT COUNT(*) AS n FROM digital_inventory WHERE order_id=? AND status='reserved'").get(order.id).n;
+        db.prepare("UPDATE orders SET payment_id=?,status='paid',paid_at=CURRENT_TIMESTAMP,fulfillment_status=? WHERE id=? AND status='pending'")
+          .run(String(charge.id), reservedDigital>0?'delivered':'manual_pending', order.id);
         db.prepare("UPDATE digital_inventory SET status='delivered' WHERE order_id=? AND status='reserved'").run(order.id);
         const paidOrder = db.prepare('SELECT user_id,amount_cents,coupon_code FROM orders WHERE id=?').get(order.id);
         if (paidOrder.coupon_code) db.prepare('UPDATE coupons SET reserved_count=MAX(0,reserved_count-1),used_count=used_count+1 WHERE code=?').run(paidOrder.coupon_code);
@@ -829,7 +831,7 @@ function validSignature(signature, requestId, dataId, secret) {
 
 
 app.get('/api/orders/:id/status', rateLimit('order-status',30,60*1000), async (req, res) => {
-  let order = db.prepare('SELECT id,status,amount_cents,currency,created_at,paid_at,payment_id FROM orders WHERE id=?').get(req.params.id);
+  let order = db.prepare('SELECT id,status,fulfillment_status,fulfilled_at,amount_cents,currency,created_at,paid_at,payment_id FROM orders WHERE id=?').get(req.params.id);
   if (!order) return res.sendStatus(404);
 
   // Fallback ao webhook: consulta o status oficial do Pix usando o ID salvo pelo servidor.
@@ -860,7 +862,7 @@ app.get('/api/orders/:id/status', rateLimit('order-status',30,60*1000), async (r
     } catch (_error) {
       providerCheck = 'temporarily_unavailable';
     }
-    order = db.prepare('SELECT id,status,amount_cents,currency,created_at,paid_at,payment_id FROM orders WHERE id=?').get(req.params.id);
+    order = db.prepare('SELECT id,status,fulfillment_status,fulfilled_at,amount_cents,currency,created_at,paid_at,payment_id FROM orders WHERE id=?').get(req.params.id);
   }
 
   res.set('Cache-Control','no-store').json({
@@ -874,14 +876,14 @@ app.get('/api/orders/:id/status', rateLimit('order-status',30,60*1000), async (r
 
 
 app.get('/api/orders/:id/delivery',(req,res)=>{
-  const order=db.prepare('SELECT status,access_token_hash FROM orders WHERE id=?').get(req.params.id);
+  const order=db.prepare('SELECT status,fulfillment_status,fulfilled_at,access_token_hash FROM orders WHERE id=?').get(req.params.id);
   const token=String(req.get('x-order-token')||'');
   const hash=crypto.createHash('sha256').update(token).digest('hex');
   const a=Buffer.from(hash),b=Buffer.from(order?.access_token_hash||'');
   if(!order||!order.access_token_hash||a.length!==b.length||!crypto.timingSafeEqual(a,b))return res.sendStatus(404);
   if(order.status!=='paid')return res.status(409).json({status:order.status,message:'Entrega disponível somente após confirmação.'});
   const items=db.prepare("SELECT p.name AS product,d.secret AS delivery FROM digital_inventory d JOIN products p ON p.id=d.product_id WHERE d.order_id=? AND d.status='delivered'").all(req.params.id);
-  res.set('Cache-Control','no-store').json({status:'delivered',items});
+  res.set('Cache-Control','no-store').json({status:order.fulfillment_status==='delivered'?'delivered':'manual_pending',fulfillment_status:order.fulfillment_status,fulfilled_at:order.fulfilled_at,items});
 });
 
 // Os backups e a restauração do PostgreSQL são gerenciados pelo Neon.
