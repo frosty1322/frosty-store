@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 'use strict';
 
-// Applies the reviewed PostgreSQL schema only. This does NOT switch the
-// application away from SQLite and does NOT copy existing SQLite records.
+// Applies the reviewed Neon PostgreSQL schema. The backend now uses PostgreSQL;
+// this utility can also apply the schema manually. It never copies SQLite records.
 require('dotenv').config();
 const fs = require('node:fs');
 const path = require('node:path');
@@ -40,7 +40,7 @@ async function main() {
     await client.query('COMMIT');
     inTransaction = false;
     console.log('Schema PostgreSQL aplicado com sucesso.');
-    console.log('A aplicação ainda não foi migrada para usar PostgreSQL.');
+    console.log('O schema está pronto para o backend PostgreSQL da FROST STORE.');
   } catch (error) {
     if (inTransaction) {
       try { await client.query('ROLLBACK'); } catch (_) {}
