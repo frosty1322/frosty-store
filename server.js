@@ -155,7 +155,7 @@ app.use((req, res, next) => {
   if (req.secure) res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
   next();
 });
-app.use(express.json({ limit: '2mb' }));
+app.use(express.json({ limit: '2mb', verify: (req, _res, buffer) => { if (req.path === '/api/abacatepay/webhook') req.rawBody = Buffer.from(buffer); } }));
 app.use(express.static(__dirname, { dotfiles: 'deny', index: 'index.html' }));
 
 // Limites persistidos no SQLite: continuam valendo mesmo após reinício do processo.
@@ -717,18 +717,17 @@ function verifyAbacatePaySignature(rawBody, signature) {
   return a.length === b.length && crypto.timingSafeEqual(a, b);
 }
 
-app.post('/api/abacatepay/webhook', rateLimit('abacatepay-webhook',120,60*1000),
-  express.raw({ type: 'application/json', limit: '100kb' }), (req, res) => {
+app.post('/api/abacatepay/webhook', rateLimit('abacatepay-webhook',120,60*1000), (req, res) => {
     const config = paymentConfiguration();
     if (!config.ready) return res.sendStatus(503);
     const expectedSecret = String(process.env.ABACATEPAY_WEBHOOK_SECRET || '');
     const receivedSecret = String(req.get('x-webhook-secret') || req.query.webhookSecret || '');
     const a = Buffer.from(receivedSecret), b = Buffer.from(expectedSecret);
     if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return res.sendStatus(401);
-    if (!verifyAbacatePaySignature(req.body, req.get('x-webhook-signature'))) return res.sendStatus(401);
+    if (!verifyAbacatePaySignature(req.rawBody, req.get('x-webhook-signature'))) return res.sendStatus(401);
 
-    let event;
-    try { event = JSON.parse(req.body.toString('utf8')); } catch (_err) { return res.sendStatus(400); }
+    const event = req.body;
+    if (!event || typeof event !== 'object' || Array.isArray(event)) return res.sendStatus(400);
     if (event?.apiVersion !== 2 || event?.devMode !== true) return res.sendStatus(200);
     if (event.event !== 'transparent.completed') return res.sendStatus(200);
     const eventId = String(event.id || '');
