@@ -549,18 +549,6 @@ async function refreshAdminInventory(){
   host.innerHTML=rows.length?rows.map(p=>'<div class="adminlist"><b>'+escapeReviewText(p.name)+'</b> · '+escapeReviewText(p.cat)+'<br>Disponíveis: '+p.available+' · Reservados: '+p.reserved+' · Entregues: '+p.delivered+'</div>').join(''):'Nenhum produto ativo. Para adicionar estoque, edite o produto no catálogo.';
  }catch(e){host.textContent=e.message}
 }
-async function viewInventory(productId){
- const p=products.find(x=>x.id===productId);const host=document.getElementById('adminInventory');
- try{
-  const rows=await adminRequest('/api/admin/inventory/'+productId+'/items');
-  const available=rows.filter(x=>x.status==='available');
-  host.innerHTML='<div class="feature"><b>Itens do estoque · '+escapeReviewText(p?.name||('Produto '+productId))+'</b><p class="muted">Por segurança, os códigos não são exibidos. Somente códigos disponíveis podem ser removidos.</p>'+rows.map(x=>'<div class="adminlist">Item #'+x.id+' · '+escapeReviewText(x.status)+(x.status==='available'?' <button class="btn small" onclick="removeInventoryItem('+productId+','+x.id+')">Remover</button>':'')+'</div>').join('')+'<button class="btn small" onclick="refreshAdminInventory()">Voltar ao estoque</button></div>';
- }catch(e){host.textContent=e.message}
-}
-async function removeInventoryItem(productId,itemId){
- if(!confirm('Remover este código disponível do estoque? O código não será mostrado.'))return;
- try{await adminRequest('/api/admin/products/'+productId+'/digital-items/'+itemId,{method:'DELETE'});await loadServerCatalog();await refreshAdminInventory();}catch(e){alert(e.message)}
-}
 async function loadAdminReports(){
  const host=document.getElementById('adminReports');host.textContent='Gerando relatório...';
  try{
@@ -643,7 +631,6 @@ async function manageProductOffer(id){const p=products.find(x=>x.id===id);if(!p)
  const expiry=prompt('Data e hora de validade (ex.: 2027-01-15T23:59):');if(!expiry)return;
  try{await adminRequest('/api/admin/products/'+id+'/offer',{method:'PATCH',body:JSON.stringify({price,expires_at:new Date(expiry).toISOString()})});await loadServerCatalog();refreshAdminList();alert('Oferta cadastrada com validade.')}catch(e){alert(e.message)}
 }
-async function adjustStock(id){return viewInventory(id)}
 async function deleteProduct(id){if(!confirm('Desativar este produto no catálogo do servidor?'))return;try{await adminRequest('/api/admin/products/'+id,{method:'DELETE'});await loadServerCatalog();refreshAdminList()}catch(e){alert(e.message)}}
 function exportCatalog(){const blob=new Blob([JSON.stringify(products,null,2)],{type:'application/json'}),url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download='frost-store-catalogo.json';a.click();URL.revokeObjectURL(url)}
 function importCatalog(event){const file=event.target.files[0];if(!file)return;const reader=new FileReader();reader.onload=()=>{try{const data=JSON.parse(reader.result);if(!Array.isArray(data)||!data.every(p=>p&&typeof p.name==='string'&&['Steam','Roblox'].includes(p.cat)&&Number(p.price)>=1&&Number.isInteger(Number(p.stock))&&Number(p.stock)>=0))throw new Error('Formato inválido');products=data;saveProducts();renderProducts();refreshAdminList();alert('Catálogo importado com sucesso neste navegador.')}catch(e){alert('Arquivo inválido. Use um catálogo JSON exportado pela FROST STORE.')}event.target.value=''};reader.readAsText(file)}
