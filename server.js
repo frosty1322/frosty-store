@@ -265,7 +265,7 @@ app.post('/api/admin/products', adminOnly, (req, res) => {
       typeof icon !== 'string' || typeof desc !== 'string') {
     return res.status(400).json({ error: 'INVALID_PRODUCT' });
   }
-  const result = db.prepare('INSERT INTO products(name,category,price_cents,icon,description,stock) VALUES(?,?,?,?,?,?)')
+  const result = db.prepare('INSERT INTO products(name,category,price_cents,icon,description,stock,featured) VALUES(?,?,?,?,?,?,1)')
     .run(name.trim(), cat, priceCents, icon.slice(0,12), desc.slice(0,2000), stock);
   auditAdmin(req,'product.create','product',result.lastInsertRowid,{category:cat,price_cents:priceCents});
   res.status(201).json({ id: result.lastInsertRowid });

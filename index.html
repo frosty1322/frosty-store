@@ -121,7 +121,7 @@ async function loadServerCatalog(){
     const payload=await response.json();
     if(!Array.isArray(payload))throw new Error('Resposta inválida do catálogo.');
     // PostgreSQL BIGINT chega pelo driver como texto; a interface usa IDs numéricos.
-    products=payload.map(item=>({...item,id:Number(item.id),stock:Number(item.stock)||0,price:Number(item.price),base_price:Number(item.base_price??item.price)}));
+    products=payload.map(item=>({...item,id:Number(item.id),stock:Number(item.stock)||0,price:Number(item.price),base_price:Number(item.base_price??item.price),featured:item.featured===true||Number(item.featured)===1}));
     if(products.some(item=>!Number.isSafeInteger(item.id)||item.id<1))throw new Error('O catálogo retornou um ID inválido.');
     catalogLoaded=true;
     renderProducts();
