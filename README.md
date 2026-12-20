@@ -57,8 +57,8 @@ Loja gamer em desenvolvimento. O backend usa Node.js, Express e SQLite para cat�
 
 - `FROST_ADMIN_TOKEN`: token aleatório e privado do painel, com pelo menos 32 caracteres; tokens menores são recusados pelo backend.
 - `ABACATEPAY_API_KEY`: chave de API de teste do AbacatePay (deve começar com `abc_dev_`).
-- `ABACATEPAY_WEBHOOK_SECRET`: segredo de assinatura dos Webhooks.
-- `ABACATEPAY_WEBHOOK_URL`: URL pública HTTPS do webhook, exatamente `/api/abacatepay/webhook`.
+- `ABACATEPAY_WEBHOOK_SECRET`: segredo aleatório do webhook v2, com pelo menos 32 caracteres e igual ao cadastrado no painel AbacatePay.
+- `ABACATEPAY_WEBHOOK_URL`: URL pública HTTPS exata `https://frosty-store-7ij7.onrender.com/api/abacatepay/webhook`.
 - `ABACATEPAY_ENVIRONMENT`: deve ser `sandbox`; o backend bloqueia tokens de produção e pagamentos reais nesta etapa.
 - `DB_PATH`: caminho persistente do arquivo SQLite (no Render, use `/var/data/frost-store.sqlite` com Persistent Disk montado em `/var/data`).
 - `DB_BACKUP_DIR` (opcional): diretório local das cópias; padrão `<pasta-do-banco>/backups` (no Render, pode ser `/var/data/backups`).
@@ -67,7 +67,7 @@ Loja gamer em desenvolvimento. O backend usa Node.js, Express e SQLite para cat�
 
 Para validar uma cópia, execute o comando acima no ambiente com as dependências instaladas. Para restaurar, faça isso em uma janela de manutenção: pare o serviço, guarde uma cópia do banco atual, verifique o backup, substitua o arquivo apontado por `DB_PATH` e só então reinicie. Nunca teste restauração sobre a única cópia do banco ativo.
 
-A conta de vendedor e credenciais de produção devem ser configuradas por um responsável adulto no painel de variáveis privadas da hospedagem. Nunca cole credenciais em conversas, HTML, commits ou repositórios.
+A conta de vendedor, verificação empresarial e credenciais de produção devem ser tratadas por um responsável adulto. A AbacatePay informa que a verificação para produção exige CNPJ (MEI/ME aceitos). Não contorne verificações de idade ou identidade. Credenciais devem ser configuradas pelo responsável no painel de variáveis privadas da hospedagem; nunca as cole em conversas, HTML, commits ou repositórios.
 
 ## Limitações atuais
 
@@ -79,11 +79,13 @@ A conta de vendedor e credenciais de produção devem ser configuradas por um re
 - Cupons podem ser criados e ativados/desativados no painel; o cliente pode inserir o código no checkout.
 - Não existe carteira de dinheiro real. O saldo em reais continua desativado; Frost Points são recompensa promocional e não equivalem a dinheiro. O resgate de pontos reduz o valor do pedido no checkout.
 - O backup local é automático. O backup externo S3 só começa após configurar as quatro variáveis obrigatórias no Render (`BACKUP_S3_BUCKET`, `BACKUP_S3_REGION`, `BACKUP_S3_ACCESS_KEY_ID`, `BACKUP_S3_SECRET_ACCESS_KEY`) e testar o acesso ao bucket. Crie um bucket privado, restrinja as permissões da chave a gravar/ler apenas a pasta de backup e habilite versionamento/retenção no provedor. Nunca coloque essas credenciais no GitHub ou no chat.
-- O código de pagamento ainda precisa de revisão de conformidade com a documentação atual do AbacatePay e teste Sandbox completo.
+- O código de pagamento ainda precisa de teste Sandbox completo, incluindo webhook real de teste, evento repetido, assinatura inválida, valor incorreto, timeout de rede e entrega protegida.
 
 ## Configuração de Sandbox
 
-No Render, configure `ABACATEPAY_ENVIRONMENT=sandbox`, uma chave de API de teste que comece com `abc_dev_`, o segredo do Webhook e `ABACATEPAY_WEBHOOK_URL=https://frosty-store-7ij7.onrender.com/api/abacatepay/webhook`. O endpoint `/api/health` mostra apenas indicadores booleanos, sem revelar credenciais. O backend recusa configuração incompleta, chave que não seja de teste e notificações marcadas como pagamento real.
+Com o Modo Teste ligado no painel AbacatePay, crie uma chave `abc_dev_` com permissão `TRANSPARENT:CREATE`. Crie um webhook v2 para `https://frosty-store-7ij7.onrender.com/api/abacatepay/webhook`, marque `transparent.completed` e defina um secret aleatório de pelo menos 32 caracteres. No Render, configure `ABACATEPAY_ENVIRONMENT=sandbox`, `ABACATEPAY_API_KEY`, `ABACATEPAY_WEBHOOK_SECRET` (o mesmo secret do webhook) e `ABACATEPAY_WEBHOOK_URL`. A API usada é `https://api.abacatepay.com/v2`. O endpoint `/api/health` mostra apenas indicadores booleanos, sem revelar credenciais. O backend recusa configuração incompleta, chave que não seja de teste e notificações fora do Modo Teste.
+
+Para testar, crie uma cobrança de teste e use o endpoint oficial `/transparents/simulate-payment` com o ID da cobrança e a chave `abc_dev_`. O evento `transparent.completed` deve chegar ao webhook. Não marque pedidos como pagos manualmente.
 
 ## Antes de produção
 
