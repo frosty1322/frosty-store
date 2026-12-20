@@ -198,13 +198,13 @@ app.post('/api/orders', (req, res) => {
         lines.push({ product, qty, digital });
       }
       if (total < 1 || total > 1000000) throw new Error('INVALID_TOTAL');
+      db.prepare('INSERT INTO orders(id,amount_cents,payer_email,access_token_hash) VALUES(?,?,?,?)').run(orderId,total,email.trim().toLowerCase(),accessHash);
       for (const { product, qty, digital } of lines) {
         const changed = db.prepare('UPDATE products SET stock=stock-? WHERE id=? AND stock>=?').run(qty, product.id, qty);
         if (changed.changes !== 1) throw new Error('OUT_OF_STOCK');
         const reserve=db.prepare("UPDATE digital_inventory SET status='reserved',order_id=? WHERE id=? AND status='available'");
         digital.forEach(item=>{if(reserve.run(orderId,item.id).changes!==1)throw new Error('DIGITAL_STOCK_UNAVAILABLE')});
       }
-      db.prepare('INSERT INTO orders(id,amount_cents,payer_email,access_token_hash) VALUES(?,?,?,?)').run(orderId,total,email.trim().toLowerCase(),accessHash);
       const addLine = db.prepare('INSERT INTO order_items(order_id,product_id,product_name,unit_price_cents,quantity) VALUES(?,?,?,?,?)');
       lines.forEach(({product,qty}) => addLine.run(orderId,product.id,product.name,product.price_cents,qty));
       return total;
