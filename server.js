@@ -454,6 +454,76 @@ app.get('/api/admin/inventory/:productId/items',adminOnly,(req,res)=>{
   const rows=db.prepare("SELECT id,status FROM digital_inventory WHERE product_id=? ORDER BY id DESC LIMIT 200").all(productId);
   res.set('Cache-Control','no-store').json(rows);
 });
+// Diagnóstico isolado do provedor: cria somente uma cobrança de R$ 1,00 no Sandbox.
+ // Não cria pedido, não reserva estoque e não libera produto.
+app.post('/api/admin/pix-test',adminOnly,rateLimit('admin-pix-test',3,15*60*1000),async (_req,res)=>{
+  const config=paymentConfiguration();
+  if(!config.pixReady||!config.sandboxKey){
+    return res.status(503).json({error:'PIX_SANDBOX_NOT_READY',message:'O teste exige uma chave AbacatePay do Modo Teste (abc_dev_).'});
+  }
+  try{
+    const externalId='frost-store-pix-test-'+crypto.randomUUID();
+    const response=await fetch('https://api.abacatepay.com/v2/transparents/create',{
+      method:'POST',
+      headers:{
+        Authorization:'Bearer '+process.env.ABACATEPAY_API_KEY,
+        'Content-Type':'application/json'
+      },
+      body:JSON.stringify({
+        method:'PIX',
+        data:{
+          amount:123,
+          description:'Teste de integração Pix FROST STORE',
+          expiresIn:600,
+          externalId,
+          metadata:{purpose:'admin_pix_diagnostic',externalId}
+        }
+      }),
+      signal:AbortSignal.timeout(20000)
+    });
+    const payload=await response.json().catch(()=>({}));
+    const charge=payload?.data;
+    if(!response.ok){
+      const detail=typeof payload?.error==='string'
+        ? payload.error
+        : typeof payload?.error?.message==='string'
+          ? payload.error.message
+          : typeof payload?.message==='string'
+            ? payload.message
+            : '';
+      const permissionError=response.status===401||response.status===403;
+      return res.status(502).json({
+        error:permissionError?'ABACATEPAY_KEY_OR_PERMISSION':'ABACATEPAY_PROVIDER_ERROR',
+        provider_status:response.status,
+        message:permissionError
+          ? 'A AbacatePay recusou a chave ou a permissão. Um responsável deve conferir se esta chave Sandbox tem TRANSPARENT:CREATE.'
+          : (detail||'A AbacatePay não conseguiu criar a cobrança de teste.')
+      });
+    }
+    if(!charge?.id||charge.status!=='PENDING'||charge.devMode!==true||!charge.brCode||!charge.brCodeBase64){
+      return res.status(502).json({
+        error:'ABACATEPAY_UNEXPECTED_RESPONSE',
+        message:'A AbacatePay respondeu, mas não retornou todos os campos esperados para um QR Pix de teste.'
+      });
+    }
+    res.set('Cache-Control','no-store').status(201).json({
+      ok:true,
+      sandbox:true,
+      amount:1.23,
+      payment_id:String(charge.id),
+      status:charge.status,
+      qr_code:charge.brCode,
+      qr_code_base64:charge.brCodeBase64,
+      expires_at:charge.expiresAt||null
+    });
+  }catch(_error){
+    res.status(502).json({
+      error:'ABACATEPAY_UNAVAILABLE',
+      message:'Não foi possível conectar à AbacatePay agora. Nenhuma cobrança de teste foi confirmada.'
+    });
+  }
+});
+
 app.get('/api/admin/inventory',adminOnly,(_req,res)=>{
   const rows=db.prepare(`SELECT p.id,p.name,p.category AS cat,p.stock,
     COALESCE(SUM(CASE WHEN d.status='available' THEN 1 ELSE 0 END),0) AS available,
@@ -633,7 +703,16 @@ app.post('/api/orders', rateLimit('create-order',15,15*60*1000), (req, res) => {
     const total = create();
     res.status(201).json({ order_id: orderId, access_token: accessToken, amount: Number(money(total)), currency: 'BRL', status: 'pending' });
   } catch (err) {
-    res.status(['OUT_OF_STOCK','DIGITAL_STOCK_UNAVAILABLE','INVALID_COUPON'].includes(err.message) ? 409 : 400).json({ error: err.message === 'OUT_OF_STOCK' ? 'OUT_OF_STOCK' : err.message === 'DIGITAL_STOCK_UNAVAILABLE' ? 'DIGITAL_STOCK_UNAVAILABLE' : err.message === 'INVALID_COUPON' ? 'INVALID_COUPON' : 'ORDER_REJECTED' });
+    const knownErrors = {
+      OUT_OF_STOCK: 'Este produto está sem estoque disponível. O pedido e o QR Pix não podem ser criados até haver itens digitais disponíveis.',
+      DIGITAL_STOCK_UNAVAILABLE: 'Não há códigos digitais livres suficientes para este pedido.',
+      INVALID_COUPON: 'O cupom informado não está ativo ou não tem mais usos disponíveis.'
+    };
+    const code = knownErrors[err.message] ? err.message : 'ORDER_REJECTED';
+    res.status(knownErrors[err.message] ? 409 : 400).json({
+      error: code,
+      message: knownErrors[err.message] || 'Não foi possível criar o pedido. Confira os dados e tente novamente.'
+    });
   }
 });
 
