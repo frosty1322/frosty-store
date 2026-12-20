@@ -36,7 +36,7 @@ Loja gamer em desenvolvimento. O backend usa Node.js, Express e SQLite para cat�
 - `POST /api/admin/login`
 - `POST/PATCH/DELETE /api/admin/products`
 - `POST /api/admin/products/:id/digital-items`
-- `POST /api/orders`
+- `POST /api/orders` — aceita `redeem_points` para resgate autenticado.
 - `POST /api/orders/:id/pix`
 - `GET /api/orders/:id/status`
 - `GET /api/orders/:id/delivery` — exige o cabeçalho `X-Order-Token`.
