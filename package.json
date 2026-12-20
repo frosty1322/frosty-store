@@ -3,15 +3,14 @@
   "version": "1.1.0",
   "private": true,
   "description": "Backend server-authoritative da FROST STORE com SQLite e AbacatePay",
-  "engines": {
-    "node": ">=22.0.0"
-  },
+  "engines": { "node": ">=22.0.0" },
   "scripts": {
     "start": "node server.js",
     "dev": "node --watch server.js",
     "db:verify-backup": "node scripts/verify-backup.js",
-    "check": "node --check server.js && node --check scripts/verify-backup.js && node scripts/check-frontend.js",
-    "db:migrate:postgres": "node scripts/migrate-postgres.js"
+    "check": "node --check server.js && node --check scripts/verify-backup.js && node --check scripts/migrate-postgres.js && node --check scripts/copy-sqlite-to-postgres.js && node scripts/check-frontend.js",
+    "db:migrate:postgres": "node scripts/migrate-postgres.js",
+    "db:copy:postgres": "node scripts/copy-sqlite-to-postgres.js"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.800.0",
