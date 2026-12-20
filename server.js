@@ -394,6 +394,12 @@ app.get('/api/admin/orders/:id',adminOnly,(req,res)=>{
   const items=db.prepare('SELECT product_id,product_name,unit_price_cents,quantity FROM order_items WHERE order_id=?').all(order.id).map(i=>({...i,unit_price:Number(money(i.unit_price_cents)),unit_price_cents:undefined}));
   res.set('Cache-Control','no-store').json({...order,amount:Number(money(order.amount_cents)),amount_cents:undefined,items});
 });
+app.get('/api/admin/inventory/:productId/items',adminOnly,(req,res)=>{
+  const productId=Number(req.params.productId);
+  if(!Number.isSafeInteger(productId)||productId<1)return res.status(400).json({error:'INVALID_PRODUCT'});
+  const rows=db.prepare("SELECT id,status FROM digital_inventory WHERE product_id=? ORDER BY id DESC LIMIT 200").all(productId);
+  res.set('Cache-Control','no-store').json(rows);
+});
 app.get('/api/admin/inventory',adminOnly,(_req,res)=>{
   const rows=db.prepare(`SELECT p.id,p.name,p.category AS cat,p.stock,
     COALESCE(SUM(CASE WHEN d.status='available' THEN 1 ELSE 0 END),0) AS available,
