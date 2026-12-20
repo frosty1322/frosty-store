@@ -312,7 +312,7 @@ async function loadAdminAudit(){
 function updateAdminStats(){document.getElementById('adminProductCount').textContent=products.length;document.getElementById('adminStockCount').textContent=products.reduce((n,p)=>n+(Number(p.stock)||0),0);document.getElementById('adminStockValue').textContent=money(products.reduce((n,p)=>n+(Number(p.stock)||0)*(Number(p.price)||0),0))}
 async function addProduct(){
  const name=document.getElementById('newName').value.trim(),cat=document.getElementById('newCat').value,price=Number(document.getElementById('newPrice').value),stock=Number(document.getElementById('newStock').value),icon=document.getElementById('newIcon').value.trim()||(cat==='Steam'?'🎲':'🍈'),desc=document.getElementById('newDesc').value.trim();
- if(!name||!Number.isFinite(price)||price<5||price>100||!Number.isInteger(stock)||stock<0){alert('Confira nome, preço entre R$ 5 e R$ 100 e estoque inteiro não negativo.');return}
+ if(!name||!Number.isFinite(price)||price<5||price>100||stock!==0){alert('Informe nome e preço entre R$ 5 e R$ 100. Crie o produto com estoque zero e adicione os códigos digitais depois.');return}
  try{await adminRequest('/api/admin/products',{method:'POST',body:JSON.stringify({name,cat,price,stock,icon,desc})});await loadServerCatalog();refreshAdminList();alert('Produto cadastrado no servidor.');}
  catch(e){alert(e.message)}
 }
