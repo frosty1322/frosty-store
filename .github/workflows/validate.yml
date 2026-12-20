@@ -1,4 +1,5 @@
 name: Validate FROST STORE
+# Checks backend and embedded browser JavaScript syntax after each update.
 on:
   push:
     branches: [main]
