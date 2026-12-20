@@ -99,6 +99,13 @@ db.exec(`
     window_started_at INTEGER NOT NULL,
     hits INTEGER NOT NULL
   );
+  CREATE TABLE IF NOT EXISTS admin_audit_log (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    action TEXT NOT NULL, entity_type TEXT NOT NULL, entity_id TEXT,
+    details_json TEXT NOT NULL DEFAULT '{}', ip_hash TEXT,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+  );
+  CREATE INDEX IF NOT EXISTS idx_admin_audit_created ON admin_audit_log(created_at);
 `);
 
 const couponColumns = db.prepare('PRAGMA table_info(coupons)').all().map(c => c.name);
@@ -188,7 +195,13 @@ function setSession(res,userId){
 }
 
 const cents = value => Math.round(Number(value) * 100);
-const money = value => (value / 100).toFixed(2);
+const money = (value) => (value / 100).toFixed(2);
+function auditAdmin(req, action, entityType, entityId = null, details = {}) {
+  const ip = String(req.ip || req.socket?.remoteAddress || 'unknown');
+  const ipHash = crypto.createHash('sha256').update(ip).digest('hex');
+  db.prepare('INSERT INTO admin_audit_log(action,entity_type,entity_id,details_json,ip_hash) VALUES(?,?,?,?,?)')
+    .run(String(action).slice(0,80),String(entityType).slice(0,80),entityId==null?null:String(entityId).slice(0,120),JSON.stringify(details).slice(0,2000),ipHash);
+}
 app.post('/api/admin/login',rateLimit('admin-login',5,15*60*1000),(req,res)=>{
   res.set('Cache-Control','no-store');
   const secret=process.env.FROST_ADMIN_TOKEN;
@@ -272,6 +285,7 @@ app.post('/api/admin/products', adminOnly, (req, res) => {
   }
   const result = db.prepare('INSERT INTO products(name,category,price_cents,icon,description,stock) VALUES(?,?,?,?,?,?)')
     .run(name.trim(), cat, priceCents, icon.slice(0,12), desc.slice(0,2000), stock);
+  auditAdmin(req,'product.create','product',result.lastInsertRowid,{category:cat,price_cents:priceCents});
   res.status(201).json({ id: result.lastInsertRowid });
 });
 
@@ -288,8 +302,11 @@ app.patch('/api/admin/products/:id', adminOnly, (req, res) => {
   if (!name || name.length > 120 || !['Steam','Roblox'].includes(cat) ||
       !Number.isInteger(price) || price < 500 || price > 10000 ||
       !Number.isInteger(stock) || stock < 0) return res.status(400).json({ error: 'INVALID_PRODUCT' });
+  const digitalCount=db.prepare('SELECT COUNT(*) AS n FROM digital_inventory WHERE product_id=?').get(id).n;
+  if(req.body.stock!==undefined&&digitalCount>0)return res.status(409).json({error:'STOCK_MANAGED_BY_DIGITAL_ITEMS',message:'O estoque é calculado pelos códigos disponíveis. Gerencie os códigos para alterar o estoque.'});
   db.prepare('UPDATE products SET name=?,category=?,price_cents=?,stock=?,icon=?,description=? WHERE id=?')
     .run(name,cat,price,stock,icon.slice(0,12),desc.slice(0,2000),id);
+  auditAdmin(req,'product.update','product',id,{category:cat,price_cents:price,stock_changed:req.body.stock!==undefined});
   res.json({ ok: true });
 });
 
@@ -304,11 +321,14 @@ app.post('/api/admin/products/:id/digital-items',adminOnly,(req,res)=>{
     tx(items);
     const available=db.prepare("SELECT COUNT(*) AS n FROM digital_inventory WHERE product_id=? AND status='available'").get(productId).n;
     db.prepare('UPDATE products SET stock=? WHERE id=?').run(available,productId);
+    auditAdmin(req,'inventory.add','product',productId,{added:items.length,available});
     res.status(201).json({added:items.length,available});
   }catch(_err){res.status(409).json({error:'DUPLICATE_OR_INVALID_ITEM'});}
 });
 app.delete('/api/admin/products/:id', adminOnly, (req, res) => {
-  db.prepare('UPDATE products SET active=0 WHERE id=?').run(Number(req.params.id));
+  const id=Number(req.params.id),result=db.prepare('UPDATE products SET active=0 WHERE id=?').run(id);
+  if(!result.changes)return res.sendStatus(404);
+  auditAdmin(req,'product.archive','product',id);
   res.sendStatus(204);
 });
 
@@ -338,6 +358,67 @@ app.get('/api/admin/stats', adminOnly, (_req, res) => {
   });
 });
 
+
+
+app.get('/api/admin/products',adminOnly,(_req,res)=>{
+  const rows=db.prepare(`SELECT p.id,p.name,p.category AS cat,p.price_cents,p.icon,p.description AS desc,p.stock,p.active,
+    COALESCE(SUM(CASE WHEN d.status='available' THEN 1 ELSE 0 END),0) AS available_codes,
+    COALESCE(SUM(CASE WHEN d.status='reserved' THEN 1 ELSE 0 END),0) AS reserved_codes,
+    COALESCE(SUM(CASE WHEN d.status='delivered' THEN 1 ELSE 0 END),0) AS delivered_codes
+    FROM products p LEFT JOIN digital_inventory d ON d.product_id=p.id GROUP BY p.id ORDER BY p.id DESC`).all();
+  res.set('Cache-Control','no-store').json(rows.map(p=>({...p,price:Number(money(p.price_cents)),price_cents:undefined})));
+});
+app.delete('/api/admin/products/:id/digital-items/:itemId',adminOnly,(req,res)=>{
+  const productId=Number(req.params.id),itemId=Number(req.params.itemId);
+  const result=db.prepare("DELETE FROM digital_inventory WHERE id=? AND product_id=? AND status='available'").run(itemId,productId);
+  if(!result.changes)return res.status(409).json({error:'ITEM_NOT_REMOVABLE',message:'Somente códigos disponíveis podem ser removidos.'});
+  const available=db.prepare("SELECT COUNT(*) AS n FROM digital_inventory WHERE product_id=? AND status='available'").get(productId).n;
+  db.prepare('UPDATE products SET stock=? WHERE id=?').run(available,productId);
+  auditAdmin(req,'inventory.remove','product',productId,{item_id:itemId,available});
+  res.json({ok:true,available});
+});
+app.get('/api/admin/orders',adminOnly,(req,res)=>{
+  const status=String(req.query.status||''),page=Math.max(1,Math.min(10000,Number(req.query.page)||1)),limit=50,offset=(page-1)*50;
+  if(status&&!['pending','paid','rejected','cancelled'].includes(status))return res.status(400).json({error:'INVALID_STATUS'});
+  const where=status?'WHERE status=?':'',args=status?[status]:[];
+  const total=db.prepare(`SELECT COUNT(*) AS n FROM orders ${where}`).get(...args).n;
+  const rows=db.prepare(`SELECT id,status,amount_cents,payer_email,created_at,paid_at,user_id,
+    (SELECT COUNT(*) FROM order_items i WHERE i.order_id=orders.id) AS line_count,
+    (SELECT COALESCE(SUM(quantity),0) FROM order_items i WHERE i.order_id=orders.id) AS units
+    FROM orders ${where} ORDER BY created_at DESC LIMIT ? OFFSET ?`).all(...args,limit,offset);
+  res.set('Cache-Control','no-store').json({orders:rows.map(o=>({...o,amount:Number(money(o.amount_cents)),amount_cents:undefined})),page,limit,total});
+});
+app.get('/api/admin/orders/:id',adminOnly,(req,res)=>{
+  const order=db.prepare('SELECT id,status,amount_cents,currency,payer_email,created_at,paid_at,user_id,coupon_code,discount_cents,redeemed_points FROM orders WHERE id=?').get(req.params.id);
+  if(!order)return res.sendStatus(404);
+  const items=db.prepare('SELECT product_id,product_name,unit_price_cents,quantity FROM order_items WHERE order_id=?').all(order.id).map(i=>({...i,unit_price:Number(money(i.unit_price_cents)),unit_price_cents:undefined}));
+  res.set('Cache-Control','no-store').json({...order,amount:Number(money(order.amount_cents)),amount_cents:undefined,items});
+});
+app.get('/api/admin/inventory',adminOnly,(_req,res)=>{
+  const rows=db.prepare(`SELECT p.id,p.name,p.category AS cat,p.stock,
+    COALESCE(SUM(CASE WHEN d.status='available' THEN 1 ELSE 0 END),0) AS available,
+    COALESCE(SUM(CASE WHEN d.status='reserved' THEN 1 ELSE 0 END),0) AS reserved,
+    COALESCE(SUM(CASE WHEN d.status='delivered' THEN 1 ELSE 0 END),0) AS delivered
+    FROM products p LEFT JOIN digital_inventory d ON d.product_id=p.id WHERE p.active=1 GROUP BY p.id ORDER BY p.name`).all();
+  res.set('Cache-Control','no-store').json(rows);
+});
+app.get('/api/admin/reports',adminOnly,(req,res)=>{
+  const from=String(req.query.from||'').slice(0,10),to=String(req.query.to||'').slice(0,10);
+  const validDate=v=>/^\\d{4}-\\d{2}-\\d{2}$/.test(v)&&!Number.isNaN(Date.parse(v+'T00:00:00Z'));
+  if((from&&!validDate(from))||(to&&!validDate(to))||(from&&to&&from>to))return res.status(400).json({error:'INVALID_DATE_RANGE'});
+  const clauses=["o.status='paid'"],args=[];
+  if(from){clauses.push("date(o.paid_at)>=date(?)");args.push(from)}
+  if(to){clauses.push("date(o.paid_at)<=date(?)");args.push(to)}
+  const where='WHERE '+clauses.join(' AND ');
+  const totals=db.prepare(`SELECT COUNT(*) AS orders,COALESCE(SUM(o.amount_cents),0) AS revenue_cents FROM orders o ${where}`).get(...args);
+  const daily=db.prepare(`SELECT date(o.paid_at) AS day,COUNT(*) AS orders,COALESCE(SUM(o.amount_cents),0) AS revenue_cents FROM orders o ${where} GROUP BY date(o.paid_at) ORDER BY day DESC LIMIT 90`).all(...args).map(x=>({...x,revenue:Number(money(x.revenue_cents)),revenue_cents:undefined}));
+  const top=db.prepare(`SELECT i.product_id,i.product_name,SUM(i.quantity) AS units,SUM(i.quantity*i.unit_price_cents) AS gross_cents FROM order_items i JOIN orders o ON o.id=i.order_id ${where} GROUP BY i.product_id,i.product_name ORDER BY units DESC LIMIT 10`).all(...args).map(x=>({...x,gross:Number(money(x.gross_cents)),gross_cents:undefined}));
+  res.set('Cache-Control','no-store').json({orders:totals.orders,revenue:Number(money(totals.revenue_cents)),daily,top_products:top});
+});
+app.get('/api/admin/audit',adminOnly,(req,res)=>{
+  const rows=db.prepare('SELECT id,action,entity_type,entity_id,details_json,created_at FROM admin_audit_log ORDER BY id DESC LIMIT 100').all();
+  res.set('Cache-Control','no-store').json(rows.map(x=>({...x,details:JSON.parse(x.details_json||'{}'),details_json:undefined})));
+});
 
 app.post('/api/auth/register',rateLimit('auth-register',5,60*60*1000),(req,res)=>{
   const email=String(req.body?.email||'').trim().toLowerCase();
@@ -413,12 +494,6 @@ app.get('/api/admin/coupons',adminOnly,(_req,res)=>res.json(db.prepare('SELECT *
 app.patch('/api/admin/coupons/:code',adminOnly,(req,res)=>{
  const active=req.body?.active?1:0;const result=db.prepare('UPDATE coupons SET active=? WHERE code=?').run(active,String(req.params.code).toUpperCase());res.sendStatus(result.changes?204:404);
 });
-app.get('/api/admin/orders',adminOnly,(req,res)=>{
- const status=String(req.query.status||'');
- const rows=status?db.prepare('SELECT id,status,amount_cents,payer_email,created_at,paid_at FROM orders WHERE status=? ORDER BY created_at DESC LIMIT 100').all(status):db.prepare('SELECT id,status,amount_cents,payer_email,created_at,paid_at FROM orders ORDER BY created_at DESC LIMIT 100').all();
- res.set('Cache-Control','no-store').json(rows.map(o=>({...o,amount:Number(money(o.amount_cents)),amount_cents:undefined})));
-});
-
 // Cria pedido usando somente IDs e quantidades; preço e estoque vêm do SQLite.
 app.post('/api/orders', rateLimit('create-order',15,15*60*1000), (req, res) => {
   if (!paymentConfiguration().ready) {
