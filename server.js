@@ -496,12 +496,12 @@ app.get('/api/products/:id/review-orders',requireUser,(req,res)=>{
 app.post('/api/admin/coupons',adminOnly,(req,res)=>{
  const code=String(req.body?.code||'').trim().toUpperCase(),discount=Number(req.body?.discount_percent),max=Number(req.body?.max_uses||100),expires=req.body?.expires_at?String(req.body.expires_at):null;
  if(!/^[A-Z0-9_-]{3,24}$/.test(code)||!Number.isInteger(discount)||discount<1||discount>80||!Number.isInteger(max)||max<1||max>100000)return res.status(400).json({error:'INVALID_COUPON'});
- try{db.prepare('INSERT INTO coupons(code,discount_percent,max_uses,expires_at) VALUES(?,?,?,?)').run(code,discount,max,expires);res.status(201).json({ok:true});}
+ try{db.prepare('INSERT INTO coupons(code,discount_percent,max_uses,expires_at) VALUES(?,?,?,?)').run(code,discount,max,expires);auditAdmin(req,'coupon.create','coupon',code,{discount_percent:discount,max_uses:max});res.status(201).json({ok:true});}
  catch(_e){res.status(409).json({error:'COUPON_EXISTS'});}
 });
 app.get('/api/admin/coupons',adminOnly,(_req,res)=>res.json(db.prepare('SELECT * FROM coupons ORDER BY code').all()));
 app.patch('/api/admin/coupons/:code',adminOnly,(req,res)=>{
- const active=req.body?.active?1:0;const result=db.prepare('UPDATE coupons SET active=? WHERE code=?').run(active,String(req.params.code).toUpperCase());res.sendStatus(result.changes?204:404);
+ const active=req.body?.active?1:0,code=String(req.params.code).toUpperCase();const result=db.prepare('UPDATE coupons SET active=? WHERE code=?').run(active,code);if(result.changes)auditAdmin(req,'coupon.toggle','coupon',code,{active:Boolean(active)});res.sendStatus(result.changes?204:404);
 });
 // Cria pedido usando somente IDs e quantidades; preço e estoque vêm do SQLite.
 app.post('/api/orders', rateLimit('create-order',15,15*60*1000), (req, res) => {
