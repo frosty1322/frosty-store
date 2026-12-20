@@ -4,3 +4,10 @@
 node_modules/
 .DS_Store
 npm-debug.log*
+
+# Private store database and backups
+*.sqlite
+*.sqlite-*
+*.db
+*.db-*
+data/
