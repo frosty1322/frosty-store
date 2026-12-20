@@ -170,13 +170,43 @@ const adminOnly = (req, res, next) => {
   next();
 };
 
+function paymentConfiguration() {
+  const token = String(process.env.MP_ACCESS_TOKEN || '');
+  const secret = String(process.env.MP_WEBHOOK_SECRET || '');
+  const webhookUrl = String(process.env.MP_WEBHOOK_URL || '');
+  const sandboxMode = process.env.MP_ENVIRONMENT === 'sandbox';
+  let validWebhook = false;
+  try {
+    const parsed = new URL(webhookUrl);
+    validWebhook = parsed.protocol === 'https:' &&
+      parsed.pathname === '/api/mercadopago/webhook' &&
+      !parsed.search && !parsed.hash;
+  } catch (_err) {}
+  return {
+    ready: sandboxMode && token.startsWith('TEST-') && secret.length >= 16 && validWebhook,
+    environment: sandboxMode ? 'sandbox' : 'blocked',
+    accessTokenConfigured: Boolean(token),
+    sandboxToken: token.startsWith('TEST-'),
+    webhookSecretConfigured: secret.length >= 16,
+    webhookUrlValid: validWebhook
+  };
+}
+
 app.get('/api/health', (_req, res) => {
-  res.json({
+  const payment = paymentConfiguration();
+  res.set('Cache-Control', 'no-store').json({
     ok: true,
     service: 'FROST STORE backend',
     database: 'sqlite',
     catalog: 'server_managed',
-    payments: process.env.MP_ACCESS_TOKEN && process.env.MP_WEBHOOK_SECRET && process.env.MP_WEBHOOK_URL ? 'configured_but_requires_live_tests' : 'disabled_until_private_credentials_are_configured'
+    payments: payment.ready ? 'sandbox_ready_for_testing' : 'disabled_until_sandbox_configuration_is_valid',
+    payment_checks: {
+      environment: payment.environment,
+      access_token_configured: payment.accessTokenConfigured,
+      sandbox_token: payment.sandboxToken,
+      webhook_secret_configured: payment.webhookSecretConfigured,
+      webhook_url_valid: payment.webhookUrlValid
+    }
   });
 });
 
@@ -329,12 +359,6 @@ app.get('/api/products/:id/review-orders',requireUser,(req,res)=>{
  const rows=db.prepare("SELECT o.id,o.paid_at FROM orders o JOIN order_items i ON i.order_id=o.id LEFT JOIN product_reviews r ON r.order_id=o.id AND r.product_id=i.product_id AND r.user_id=o.user_id WHERE o.user_id=? AND o.status='paid' AND i.product_id=? AND r.id IS NULL ORDER BY o.paid_at DESC LIMIT 30").all(req.user.id,productId);
  res.set('Cache-Control','no-store').json(rows);
 });
-app.get('/api/products/:id/review-orders',requireUser,(req,res)=>{
- const productId=Number(req.params.id);
- if(!Number.isSafeInteger(productId)||productId<1)return res.status(400).json({error:'INVALID_PRODUCT'});
- const rows=db.prepare("SELECT o.id,o.paid_at FROM orders o JOIN order_items i ON i.order_id=o.id LEFT JOIN product_reviews r ON r.order_id=o.id AND r.product_id=i.product_id AND r.user_id=o.user_id WHERE o.user_id=? AND o.status='paid' AND i.product_id=? AND r.id IS NULL ORDER BY o.paid_at DESC LIMIT 30").all(req.user.id,productId);
- res.set('Cache-Control','no-store').json(rows);
-});
 app.post('/api/admin/coupons',adminOnly,(req,res)=>{
  const code=String(req.body?.code||'').trim().toUpperCase(),discount=Number(req.body?.discount_percent),max=Number(req.body?.max_uses||100),expires=req.body?.expires_at?String(req.body.expires_at):null;
  if(!/^[A-Z0-9_-]{3,24}$/.test(code)||!Number.isInteger(discount)||discount<1||discount>80||!Number.isInteger(max)||max<1||max>100000)return res.status(400).json({error:'INVALID_COUPON'});
@@ -353,7 +377,7 @@ app.get('/api/admin/orders',adminOnly,(req,res)=>{
 
 // Cria pedido usando somente IDs e quantidades; preço e estoque vêm do SQLite.
 app.post('/api/orders', (req, res) => {
-  if (!process.env.MP_ACCESS_TOKEN || !process.env.MP_WEBHOOK_SECRET || !process.env.MP_WEBHOOK_URL) {
+  if (!paymentConfiguration().ready) {
     return res.status(503).json({ error: 'CHECKOUT_NOT_CONFIGURED', message: 'Checkout bloqueado até configurar o ambiente de pagamento.' });
   }
   const { items, email } = req.body || {};
@@ -434,7 +458,7 @@ app.post('/api/orders/:id/pix', async (req, res) => {
   const order = db.prepare('SELECT * FROM orders WHERE id=?').get(req.params.id);
   if (!order) return res.sendStatus(404);
   if (order.status !== 'pending') return res.status(409).json({ error: 'ORDER_NOT_PENDING' });
-  if (!process.env.MP_ACCESS_TOKEN || !process.env.MP_WEBHOOK_SECRET) {
+  if (!paymentConfiguration().ready) {
     return res.status(503).json({ error: 'PIX_NOT_CONFIGURED', message: 'Credenciais privadas do Mercado Pago ainda não configuradas.' });
   }
   const { identificationType, identificationNumber } = req.body || {};
@@ -464,7 +488,7 @@ app.post('/api/orders/:id/pix', async (req, res) => {
       })
     });
     const payment = await response.json();
-    if (!response.ok || !payment.id) {
+    if (!response.ok || !payment.id || payment.live_mode === true) {
       releaseReservedOrder(order.id, 'rejected');
       return res.status(502).json({ error: 'PAYMENT_PROVIDER_ERROR', detail: payment.message || 'Falha ao criar pagamento.' });
     }
@@ -511,7 +535,8 @@ function validSignature(signature, requestId, dataId, secret) {
 }
 
 app.post('/api/mercadopago/webhook', async (req, res) => {
-  const dataId = req.query['data.id'];
+  if (!paymentConfiguration().ready) return res.sendStatus(503);
+  const dataId = req.query['data.id'] || req.body?.data?.id;
   if (!validSignature(req.get('x-signature'), req.get('x-request-id'), dataId, process.env.MP_WEBHOOK_SECRET)) {
     return res.sendStatus(401);
   }
@@ -523,7 +548,7 @@ app.post('/api/mercadopago/webhook', async (req, res) => {
     if (!response.ok) return res.sendStatus(502);
     const payment = await response.json();
     const order = db.prepare('SELECT * FROM orders WHERE id=?').get(payment.external_reference);
-    if (!order || String(order.payment_id) !== String(payment.id) ||
+    if (!order || String(order.payment_id) !== String(payment.id) || payment.live_mode === true ||
         Math.round(Number(payment.transaction_amount) * 100) !== order.amount_cents ||
         payment.currency_id !== 'BRL') return res.sendStatus(200);
     if (payment.status === 'approved' && order.status === 'pending') {
