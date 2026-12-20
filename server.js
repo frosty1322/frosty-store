@@ -2,10 +2,13 @@ require('dotenv').config();
 const express = require('express');
 const path = require('path');
 const crypto = require('crypto');
+const fs = require('fs');
 const Database = require('better-sqlite3');
 
 const app = express();
-const db = new Database(process.env.DB_PATH || path.join(__dirname, 'data', 'frost-store.sqlite'));
+const dbPath = process.env.DB_PATH || path.join(__dirname, 'data', 'frost-store.sqlite');
+fs.mkdirSync(path.dirname(path.resolve(dbPath)), { recursive: true });
+const db = new Database(dbPath);
 db.pragma('journal_mode = WAL');
 db.pragma('foreign_keys = ON');
 
@@ -129,6 +132,9 @@ app.delete('/api/admin/products/:id', adminOnly, (req, res) => {
 
 // Cria pedido usando somente IDs e quantidades; preço e estoque vêm do SQLite.
 app.post('/api/orders', (req, res) => {
+  if (!process.env.MP_ACCESS_TOKEN || !process.env.MP_WEBHOOK_SECRET || !process.env.MP_WEBHOOK_URL) {
+    return res.status(503).json({ error: 'CHECKOUT_NOT_CONFIGURED', message: 'Checkout bloqueado até configurar o ambiente de pagamento.' });
+  }
   const { items, email } = req.body || {};
   if (!Array.isArray(items) || items.length < 1 || items.length > 20 ||
       typeof email !== 'string' || email.length > 200 ||
@@ -207,6 +213,7 @@ app.post('/api/orders/:id/pix', async (req, res) => {
     });
     const payment = await response.json();
     if (!response.ok || !payment.id) {
+      releaseReservedOrder(order.id, 'rejected');
       return res.status(502).json({ error: 'PAYMENT_PROVIDER_ERROR', detail: payment.message || 'Falha ao criar pagamento.' });
     }
     db.prepare('UPDATE orders SET payment_id=? WHERE id=?').run(String(payment.id), order.id);
@@ -218,9 +225,20 @@ app.post('/api/orders/:id/pix', async (req, res) => {
       ticket_url: payment.point_of_interaction?.transaction_data?.ticket_url || null
     });
   } catch (_err) {
+    releaseReservedOrder(order.id, 'rejected');
     res.status(502).json({ error: 'PAYMENT_PROVIDER_UNAVAILABLE' });
   }
 });
+
+function releaseReservedOrder(orderId, status) {
+  const release = db.transaction(() => {
+    const changed = db.prepare("UPDATE orders SET status=? WHERE id=? AND status='pending'").run(status, orderId);
+    if (changed.changes !== 1) return;
+    const lines = db.prepare('SELECT product_id,quantity FROM order_items WHERE order_id=?').all(orderId);
+    lines.forEach(line => db.prepare('UPDATE products SET stock=stock+? WHERE id=?').run(line.quantity,line.product_id));
+  });
+  release();
+}
 
 function validSignature(signature, requestId, dataId, secret) {
   if (!signature || !requestId || !dataId || !secret) return false;
