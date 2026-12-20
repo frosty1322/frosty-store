@@ -24,7 +24,7 @@ Loja gamer em desenvolvimento. O backend usa Node.js, Express e SQLite para cat�
 - Estatísticas de pedidos e faturamento confirmado no painel administrativo.
 - Área administrativa: o atalho Ctrl+Shift+A solicita o token administrativo. O token é enviado apenas em memória na aba e as rotas de alteração exigem Bearer token.
 - Cabeçalhos de segurança HTTP, ocultação da identificação do Express e HTTPS Strict-Transport-Security quando a conexão chega por TLS.
-- Limites persistidos no SQLite: painel (5 tentativas/15 min por IP), login (10/15 min), cadastro (5/hora), criação de pedido (15/15 min), Pix (10/15 min) e webhook (120/min). Respostas bloqueadas retornam HTTP 429 e Retry-After.
+- Limites persistidos no SQLite: painel (5 tentativas de entrada/15 min e 300 chamadas administrativas/15 min por IP), login (10/15 min), cadastro (5/hora), criação de pedido (15/15 min), Pix (10/15 min) e webhook (120/min). Respostas bloqueadas retornam HTTP 429 e Retry-After.
 - Limpeza de sessões expiradas durante novos logins/cadastros e tratamento seguro de cookies malformados.
 - Backup automático do SQLite após a inicialização e a cada 24 horas, mantendo até 7 cópias locais com permissões restritas.
 - Cadastro de itens digitais privados pelo painel: em cada produto, use **Adicionar códigos** e cole um código por linha. Os códigos ficam no banco do servidor e não são retornados no catálogo.
