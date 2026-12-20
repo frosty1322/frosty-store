@@ -3,7 +3,6 @@ const express = require('express');
 const path = require('path');
 const crypto = require('crypto');
 const fs = require('fs');
-const { S3Client, PutObjectCommand } = require('@aws-sdk/client-s3');
 const { PostgresSyncDatabase } = require('./lib/postgres-sync');
 
 const app = express();
