@@ -138,6 +138,7 @@ if (!orderColumns.includes('user_id')) db.exec('ALTER TABLE orders ADD COLUMN us
 if (!orderColumns.includes('coupon_code')) db.exec('ALTER TABLE orders ADD COLUMN coupon_code TEXT');
 if (!orderColumns.includes('discount_cents')) db.exec('ALTER TABLE orders ADD COLUMN discount_cents INTEGER NOT NULL DEFAULT 0');
 if (!orderColumns.includes('redeemed_points')) db.exec('ALTER TABLE orders ADD COLUMN redeemed_points INTEGER NOT NULL DEFAULT 0');
+if (!orderColumns.includes('payment_attempted_at')) db.exec('ALTER TABLE orders ADD COLUMN payment_attempted_at TEXT');
 db.exec("CREATE TABLE IF NOT EXISTS point_redemptions (order_id TEXT PRIMARY KEY REFERENCES orders(id), user_id INTEGER NOT NULL REFERENCES users(id), points INTEGER NOT NULL CHECK(points>0), status TEXT NOT NULL CHECK(status IN ('reserved','used')))" );
 // O catálogo começa vazio: nenhum produto fictício é cadastrado automaticamente.
 
@@ -614,6 +615,7 @@ app.post('/api/orders', rateLimit('create-order',15,15*60*1000), (req, res) => {
         discount+=Math.floor(redeemedPoints/1000)*100;
         total-=Math.floor(redeemedPoints/1000)*100;
       } else if(req.body?.redeem_points){throw new Error('LOGIN_REQUIRED_FOR_POINTS')}
+      if (total < 100) throw new Error('INVALID_TOTAL'); // mínimo de R$ 1,00 exigido pelo Pix da AbacatePay.
       db.prepare('INSERT INTO orders(id,amount_cents,payer_email,access_token_hash,user_id,coupon_code,discount_cents,redeemed_points) VALUES(?,?,?,?,?,?,?,?)').run(orderId,total,email.trim().toLowerCase(),accessHash,buyer?.id||null,couponCode||null,discount,redeemedPoints);
       if(redeemedPoints)db.prepare("INSERT INTO point_redemptions(order_id,user_id,points,status) VALUES(?,?,?,'reserved')").run(orderId,buyer.id,redeemedPoints);
       for (const { product, qty, digital } of lines) {
@@ -641,7 +643,8 @@ app.post('/api/orders/:id/pix', rateLimit('create-pix',10,15*60*1000), async (re
   if (!paymentConfiguration().ready) {
     return res.status(503).json({ error: 'PIX_NOT_CONFIGURED', message: 'AbacatePay ainda não está configurada no modo de teste.' });
   }
-  if (order.payment_id) return res.status(409).json({ error: 'PIX_ALREADY_CREATED', message: 'Este pedido já possui uma cobrança Pix.' });
+  if (order.payment_id || order.payment_attempted_at) return res.status(409).json({ error: 'PIX_ALREADY_CREATED_OR_PENDING', message: 'A solicitação de Pix já foi iniciada. Aguarde a confirmação ou fale com o suporte antes de tentar novamente.' });
+  db.prepare('UPDATE orders SET payment_attempted_at=CURRENT_TIMESTAMP WHERE id=? AND status=\'pending\' AND payment_attempted_at IS NULL').run(order.id);
   try {
     const response = await fetch('https://api.abacatepay.com/v2/transparents/create', {
       method: 'POST',
@@ -665,7 +668,10 @@ app.post('/api/orders/:id/pix', rateLimit('create-pix',10,15*60*1000), async (re
     const charge = payload?.data;
     if (!response.ok || !charge?.id || charge.status !== 'PENDING' || charge.devMode !== true ||
         !charge.brCode || !charge.brCodeBase64) {
-      releaseReservedOrder(order.id, 'rejected');
+      if (response.status >= 400 && response.status < 500) {
+        db.prepare('UPDATE orders SET payment_attempted_at=NULL WHERE id=? AND status=\'pending\' AND payment_id IS NULL').run(order.id);
+        releaseReservedOrder(order.id, 'rejected');
+      }
       return res.status(502).json({
         error: 'PAYMENT_PROVIDER_ERROR',
         message: payload?.error?.message || payload?.error || 'A AbacatePay não retornou uma cobrança de teste válida.'
@@ -682,8 +688,8 @@ app.post('/api/orders/:id/pix', rateLimit('create-pix',10,15*60*1000), async (re
       provider: 'abacatepay'
     });
   } catch (_err) {
-    releaseReservedOrder(order.id, 'rejected');
-    res.status(502).json({ error: 'PAYMENT_PROVIDER_UNAVAILABLE', message: 'Não foi possível conectar à AbacatePay.' });
+    // Resultado de rede é incerto: não liberar estoque nem permitir nova cobrança duplicada.
+    res.status(502).json({ error: 'PAYMENT_PROVIDER_UNAVAILABLE', message: 'Não foi possível confirmar a resposta da AbacatePay. Não tente pagar novamente; aguarde ou fale com o suporte.' });
   }
 });
 
