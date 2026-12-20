@@ -472,7 +472,7 @@ app.post('/api/admin/pix-test',adminOnly,rateLimit('admin-pix-test',3,15*60*1000
       body:JSON.stringify({
         method:'PIX',
         data:{
-          amount:100,
+          amount:123,
           description:'Teste de integração Pix FROST STORE',
           expiresIn:600,
           externalId,
@@ -509,7 +509,7 @@ app.post('/api/admin/pix-test',adminOnly,rateLimit('admin-pix-test',3,15*60*1000
     res.set('Cache-Control','no-store').status(201).json({
       ok:true,
       sandbox:true,
-      amount:1,
+      amount:1.23,
       payment_id:String(charge.id),
       status:charge.status,
       qr_code:charge.brCode,
