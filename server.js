@@ -163,6 +163,32 @@ app.delete('/api/admin/products/:id', adminOnly, (req, res) => {
   res.sendStatus(204);
 });
 
+
+// Resumo financeiro e operacional privado do painel administrativo.
+app.get('/api/admin/stats', adminOnly, (_req, res) => {
+  const orders = db.prepare(`
+    SELECT
+      COUNT(*) AS total,
+      SUM(CASE WHEN status='paid' THEN 1 ELSE 0 END) AS paid,
+      SUM(CASE WHEN status='pending' THEN 1 ELSE 0 END) AS pending,
+      SUM(CASE WHEN status IN ('rejected','cancelled') THEN 1 ELSE 0 END) AS failed,
+      COALESCE(SUM(CASE WHEN status='paid' THEN amount_cents ELSE 0 END),0) AS revenue_cents
+    FROM orders
+  `).get();
+  const recent = db.prepare(`
+    SELECT id,status,amount_cents,created_at,paid_at
+    FROM orders ORDER BY created_at DESC LIMIT 10
+  `).all().map(o => ({...o, amount: Number(money(o.amount_cents)), amount_cents: undefined}));
+  res.set('Cache-Control','no-store').json({
+    total_orders: orders.total || 0,
+    paid_orders: orders.paid || 0,
+    pending_orders: orders.pending || 0,
+    failed_orders: orders.failed || 0,
+    revenue: Number(money(orders.revenue_cents || 0)),
+    recent_orders: recent
+  });
+});
+
 // Cria pedido usando somente IDs e quantidades; preço e estoque vêm do SQLite.
 app.post('/api/orders', (req, res) => {
   if (!process.env.MP_ACCESS_TOKEN || !process.env.MP_WEBHOOK_SECRET || !process.env.MP_WEBHOOK_URL) {
