@@ -299,7 +299,7 @@ app.post('/api/auth/register',(req,res)=>{
   const email=String(req.body?.email||'').trim().toLowerCase();
   const password=String(req.body?.password||'');
   const name=String(req.body?.name||'').trim().slice(0,80);
-  if(!/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(email)||email.length>200||password.length<10||password.length>200)
+  if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)||email.length>200||password.length<10||password.length>200)
     return res.status(400).json({error:'INVALID_REGISTRATION',message:'Informe e-mail válido e senha com pelo menos 10 caracteres.'});
   const salt=crypto.randomBytes(16).toString('hex');
   const hash=crypto.scryptSync(password,salt,64).toString('hex');
