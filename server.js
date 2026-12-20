@@ -6,7 +6,7 @@ const fs = require('fs');
 const Database = require('better-sqlite3');
 
 const app = express();
-const dbPath = process.env.DB_PATH || path.join(__dirname, 'data', 'frost-store.sqlite');
+const dbPath = process.env.DB_PATH ? path.resolve(process.env.DB_PATH) : path.join(__dirname, '..', 'frost-store-data', 'frost-store.sqlite');
 fs.mkdirSync(path.dirname(path.resolve(dbPath)), { recursive: true });
 const db = new Database(dbPath);
 db.pragma('journal_mode = WAL');
@@ -275,6 +275,7 @@ function releaseReservedOrder(orderId, status) {
     if (changed.changes !== 1) return;
     const lines = db.prepare('SELECT product_id,quantity FROM order_items WHERE order_id=?').all(orderId);
     lines.forEach(line => db.prepare('UPDATE products SET stock=stock+? WHERE id=?').run(line.quantity,line.product_id));
+    db.prepare("UPDATE digital_inventory SET status='available',order_id=NULL WHERE order_id=? AND status='reserved'").run(orderId);
   });
   release();
 }
