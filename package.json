@@ -9,7 +9,8 @@
   "scripts": {
     "start": "node server.js",
     "dev": "node --watch server.js",
-    "db:verify-backup": "node scripts/verify-backup.js"
+    "db:verify-backup": "node scripts/verify-backup.js",
+    "check": "node --check server.js && node --check scripts/verify-backup.js && node scripts/check-frontend.js"
   },
   "dependencies": {
     "better-sqlite3": "^13.2.0",
