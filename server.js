@@ -94,6 +94,11 @@ db.exec(`
     order_id TEXT REFERENCES orders(id),
     UNIQUE(product_id, secret)
   );
+  CREATE TABLE IF NOT EXISTS rate_limits (
+    key TEXT PRIMARY KEY,
+    window_started_at INTEGER NOT NULL,
+    hits INTEGER NOT NULL
+  );
 `);
 
 const couponColumns = db.prepare('PRAGMA table_info(coupons)').all().map(c => c.name);
@@ -120,14 +125,48 @@ if (!seed) {
   tx(rows);
 }
 
+app.disable('x-powered-by');
+// Render termina TLS no proxy; confiar somente no primeiro salto para obter IP e HTTPS reais.
+app.set('trust proxy', 1);
+app.use((req, res, next) => {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('X-Frame-Options', 'DENY');
+  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+  res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+  res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
+  if (req.secure) res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+  next();
+});
 app.use(express.json({ limit: '100kb' }));
 app.use(express.static(__dirname, { dotfiles: 'deny', index: 'index.html' }));
+
+// Limites persistidos no SQLite: continuam valendo mesmo após reinício do processo.
+function rateLimit(name, maxHits, windowMs) {
+  return (req, res, next) => {
+    const now = Date.now();
+    const ip = String(req.ip || req.socket?.remoteAddress || 'unknown').slice(0, 100);
+    const key = crypto.createHash('sha256').update(name + ':' + ip).digest('hex');
+    const previous = db.prepare('SELECT window_started_at,hits FROM rate_limits WHERE key=?').get(key);
+    if (!previous || now - previous.window_started_at >= windowMs) {
+      db.prepare('INSERT INTO rate_limits(key,window_started_at,hits) VALUES(?,?,1) ON CONFLICT(key) DO UPDATE SET window_started_at=excluded.window_started_at,hits=1').run(key, now);
+    } else if (previous.hits >= maxHits) {
+      const retryAfter = Math.max(1, Math.ceil((windowMs - (now - previous.window_started_at)) / 1000));
+      res.setHeader('Retry-After', String(retryAfter));
+      return res.status(429).json({ error: 'RATE_LIMITED', message: 'Muitas tentativas. Aguarde antes de tentar novamente.' });
+    } else {
+      db.prepare('UPDATE rate_limits SET hits=hits+1 WHERE key=?').run(key);
+    }
+    if (Math.random() < 0.01) db.prepare('DELETE FROM rate_limits WHERE window_started_at < ?').run(now - 24 * 60 * 60 * 1000);
+    next();
+  };
+}
 
 
 function readCookie(req,name){
   const raw=req.headers.cookie||'';
   const pair=raw.split(';').map(x=>x.trim()).find(x=>x.startsWith(name+'='));
-  return pair?decodeURIComponent(pair.slice(name.length+1)):'';
+  if(!pair)return '';
+  try{return decodeURIComponent(pair.slice(name.length+1));}catch(_err){return '';}
 }
 function currentUser(req){
   const token=readCookie(req,'frost_session');
@@ -141,6 +180,7 @@ function requireUser(req,res,next){
   req.user=user;next();
 }
 function setSession(res,userId){
+  db.prepare('DELETE FROM sessions WHERE expires_at <= ?').run(Date.now());
   const token=crypto.randomBytes(32).toString('hex');
   const hash=crypto.createHash('sha256').update(token).digest('hex');
   const expires=Date.now()+30*24*60*60*1000;
@@ -150,7 +190,7 @@ function setSession(res,userId){
 
 const cents = value => Math.round(Number(value) * 100);
 const money = value => (value / 100).toFixed(2);
-app.post('/api/admin/login',(req,res)=>{
+app.post('/api/admin/login',rateLimit('admin-login',5,15*60*1000),(req,res)=>{
   const secret=process.env.FROST_ADMIN_TOKEN;
   if(!secret)return res.status(503).json({error:'ADMIN_NOT_CONFIGURED'});
   const supplied=String(req.body?.password||'');
@@ -295,7 +335,7 @@ app.get('/api/admin/stats', adminOnly, (_req, res) => {
 });
 
 
-app.post('/api/auth/register',(req,res)=>{
+app.post('/api/auth/register',rateLimit('auth-register',5,60*60*1000),(req,res)=>{
   const email=String(req.body?.email||'').trim().toLowerCase();
   const password=String(req.body?.password||'');
   const name=String(req.body?.name||'').trim().slice(0,80);
@@ -309,7 +349,7 @@ app.post('/api/auth/register',(req,res)=>{
     res.status(201).json({user:{id:result.lastInsertRowid,email,name,points:0}});
   }catch(_e){res.status(409).json({error:'EMAIL_IN_USE'});}
 });
-app.post('/api/auth/login',(req,res)=>{
+app.post('/api/auth/login',rateLimit('auth-login',10,15*60*1000),(req,res)=>{
   const email=String(req.body?.email||'').trim().toLowerCase(),password=String(req.body?.password||'');
   const user=db.prepare('SELECT * FROM users WHERE email=?').get(email);
   if(!user||password.length>200)return res.status(401).json({error:'INVALID_CREDENTIALS'});
@@ -376,7 +416,7 @@ app.get('/api/admin/orders',adminOnly,(req,res)=>{
 });
 
 // Cria pedido usando somente IDs e quantidades; preço e estoque vêm do SQLite.
-app.post('/api/orders', (req, res) => {
+app.post('/api/orders', rateLimit('create-order',15,15*60*1000), (req, res) => {
   if (!paymentConfiguration().ready) {
     return res.status(503).json({ error: 'CHECKOUT_NOT_CONFIGURED', message: 'Checkout bloqueado até configurar o ambiente de pagamento.' });
   }
@@ -454,7 +494,7 @@ app.post('/api/orders', (req, res) => {
 });
 
 // A cobrança Pix só é criada no servidor. Token e documento do pagador nunca ficam no HTML.
-app.post('/api/orders/:id/pix', async (req, res) => {
+app.post('/api/orders/:id/pix', rateLimit('create-pix',10,15*60*1000), async (req, res) => {
   const order = db.prepare('SELECT * FROM orders WHERE id=?').get(req.params.id);
   if (!order) return res.sendStatus(404);
   if (order.status !== 'pending') return res.status(409).json({ error: 'ORDER_NOT_PENDING' });
@@ -534,7 +574,7 @@ function validSignature(signature, requestId, dataId, secret) {
   return a.length === b.length && crypto.timingSafeEqual(a,b);
 }
 
-app.post('/api/mercadopago/webhook', async (req, res) => {
+app.post('/api/mercadopago/webhook', rateLimit('mercadopago-webhook',120,60*1000), async (req, res) => {
   if (!paymentConfiguration().ready) return res.sendStatus(503);
   const dataId = req.query['data.id'] || req.body?.data?.id;
   if (!validSignature(req.get('x-signature'), req.get('x-request-id'), dataId, process.env.MP_WEBHOOK_SECRET)) {
@@ -592,6 +632,39 @@ app.get('/api/orders/:id/delivery',(req,res)=>{
   const items=db.prepare("SELECT p.name AS product,d.secret AS delivery FROM digital_inventory d JOIN products p ON p.id=d.product_id WHERE d.order_id=? AND d.status='delivered'").all(req.params.id);
   res.set('Cache-Control','no-store').json({status:'delivered',items});
 });
+
+// Backup SQLite diário no disco persistente. Para recuperação contra perda do disco,
+// configure também uma cópia externa no provedor; este backup local não substitui off-site.
+const backupDir = process.env.DB_BACKUP_DIR
+  ? path.resolve(process.env.DB_BACKUP_DIR)
+  : path.join(path.dirname(path.resolve(dbPath)), 'backups');
+let backupRunning = false;
+async function createDatabaseBackup() {
+  if (backupRunning) return;
+  backupRunning = true;
+  try {
+    fs.mkdirSync(backupDir, { recursive: true, mode: 0o700 });
+    try { fs.chmodSync(backupDir, 0o700); } catch (_err) {}
+    const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+    const destination = path.join(backupDir, `frost-store-${stamp}.sqlite`);
+    await db.backup(destination);
+    try { fs.chmodSync(destination, 0o600); } catch (_err) {}
+    const backups = fs.readdirSync(backupDir)
+      .filter(name => /^frost-store-.*\.sqlite$/.test(name))
+      .map(name => ({ name, time: fs.statSync(path.join(backupDir, name)).mtimeMs }))
+      .sort((a, b) => b.time - a.time);
+    backups.slice(7).forEach(item => fs.unlinkSync(path.join(backupDir, item.name)));
+    console.log('[backup] Cópia SQLite concluída:', path.basename(destination));
+  } catch (err) {
+    console.error('[backup] Falha ao criar cópia SQLite:', err.message);
+  } finally {
+    backupRunning = false;
+  }
+}
+const backupTimer = setInterval(createDatabaseBackup, 24 * 60 * 60 * 1000);
+backupTimer.unref();
+const initialBackupTimer = setTimeout(createDatabaseBackup, 60 * 1000);
+initialBackupTimer.unref();
 
 const port = Number(process.env.PORT || 3000);
 app.listen(port, () => console.log(`FROST STORE backend em http://localhost:${port}`));
