@@ -12,7 +12,15 @@ const db = new PostgresSyncDatabase(databaseUrl);
 // O esquema PostgreSQL é aplicado de forma idempotente no início do servidor.
 // A base Neon desta migração começa vazia: nenhum dado SQLite é copiado.
 const schemaPath = path.join(__dirname, 'migrations', '001_postgres_schema.sql');
-db.exec(fs.readFileSync(schemaPath, 'utf8'));
+db.exec('BEGIN');
+try {
+  db.prepare('SELECT pg_advisory_xact_lock(?)').run(731904221);
+  db.exec(fs.readFileSync(schemaPath, 'utf8'));
+  db.exec('COMMIT');
+} catch (error) {
+  try { db.exec('ROLLBACK'); } catch (_) {}
+  throw error;
+}
 
 // Estoque público é sempre derivado dos códigos digitais realmente disponíveis.
 db.prepare("UPDATE products SET active=0 WHERE name IN (?,?,?,?,?,?)").run(
