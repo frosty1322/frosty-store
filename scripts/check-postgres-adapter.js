@@ -26,8 +26,8 @@ assert.equal(
   'SELECT (o.paid_at::date) AS day WHERE (o.paid_at::date)>=(?::date)'
 );
 assert.equal(
-  bindParameters('SELECT ? AS one, \\'?\\' AS literal, "?" AS quoted_identifier, ? AS two'),
-  'SELECT $1 AS one, \\'?\\' AS literal, "?" AS quoted_identifier, $2 AS two'
+  bindParameters(`SELECT ? AS one, '?' AS literal, "?" AS quoted_identifier, ? AS two`),
+  `SELECT $1 AS one, '?' AS literal, "?" AS quoted_identifier, $2 AS two`
 );
 assert.throws(() => new PostgresSyncDatabase(''), /DATABASE_URL/);
 
