@@ -10,12 +10,14 @@
     "start": "node server.js",
     "dev": "node --watch server.js",
     "db:verify-backup": "node scripts/verify-backup.js",
-    "check": "node --check server.js && node --check scripts/verify-backup.js && node scripts/check-frontend.js"
+    "check": "node --check server.js && node --check scripts/verify-backup.js && node scripts/check-frontend.js",
+    "db:migrate:postgres": "node scripts/migrate-postgres.js"
   },
   "dependencies": {
+    "@aws-sdk/client-s3": "^3.800.0",
     "better-sqlite3": "^13.2.0",
     "dotenv": "^16.4.7",
     "express": "^4.21.2",
-    "@aws-sdk/client-s3": "^3.800.0"
+    "pg": "^8.16.3"
   }
 }
