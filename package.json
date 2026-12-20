@@ -9,10 +9,8 @@
   "scripts": {
     "start": "node server.js",
     "dev": "node --watch server.js",
-    "db:verify-backup": "node scripts/verify-backup.js",
-    "check": "node --check server.js && node --check lib/postgres-sync.js && node --check lib/postgres-worker.js && node --check scripts/verify-backup.js && node --check scripts/migrate-postgres.js && node --check scripts/copy-sqlite-to-postgres.js && node scripts/check-frontend.js",
-    "db:migrate:postgres": "node scripts/migrate-postgres.js",
-    "db:copy:postgres": "node scripts/copy-sqlite-to-postgres.js"
+    "check": "node --check server.js && node --check lib/postgres-sync.js && node --check lib/postgres-worker.js && node --check scripts/migrate-postgres.js && node scripts/check-frontend.js",
+    "db:migrate:postgres": "node scripts/migrate-postgres.js"
   },
   "dependencies": {
     "dotenv": "^16.4.7",
