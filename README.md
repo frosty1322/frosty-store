@@ -41,10 +41,10 @@ O backend aplica `migrations/001_postgres_schema.sql` ao iniciar, protegido por 
 - `DATABASE_URL`: connection string PostgreSQL do Neon.
 - `FROST_ADMIN_TOKEN`: token aleatório e privado do painel, com pelo menos 32 caracteres.
 - `ADMIN_ALLOWED_EMAIL`: e-mail autorizado para o painel; o padrão atual é o e-mail configurado no backend.
-- `ABACATEPAY_API_KEY`: chave do Sandbox, iniciada por `abc_dev_`.
-- `ABACATEPAY_WEBHOOK_SECRET`: segredo privado de webhook com pelo menos 32 caracteres.
-- `ABACATEPAY_WEBHOOK_URL`: URL HTTPS pública terminada em `/api/abacatepay/webhook`.
-- `ABACATEPAY_ENVIRONMENT`: mantenha como `sandbox` durante os testes.
+- `ABACATEPAY_API_KEY`: chave do Modo Teste, iniciada por `abc_dev_`. O prefixo da chave determina o ambiente; não é necessário definir uma segunda variável de ambiente.
+- `ABACATEPAY_WEBHOOK_SECRET`: segredo privado cadastrado no webhook da AbacatePay, com pelo menos 32 caracteres.
+- `ABACATEPAY_WEBHOOK_URL`: URL HTTPS pública `https://frosty-store-2.onrender.com/api/abacatepay/webhook`, sem query string.
+- No painel da AbacatePay, cadastre essa URL no Modo Teste e habilite o evento `transparent.completed`. Use o mesmo segredo no painel da AbacatePay e na variável `ABACATEPAY_WEBHOOK_SECRET` do Render. Não compartilhe esse segredo no chat nem o coloque no GitHub.
 
 ## Validação e limitações atuais
 

@@ -208,8 +208,13 @@ app.get('/api/admin/devices',adminOnly,(req,res)=>{
 function paymentConfiguration() {
   const token = String(process.env.ABACATEPAY_API_KEY || '');
   const secret = String(process.env.ABACATEPAY_WEBHOOK_SECRET || '');
-  const webhookUrl = String(process.env.ABACATEPAY_WEBHOOK_URL || '');
-  const sandboxMode = process.env.ABACATEPAY_ENVIRONMENT === 'sandbox';
+  const webhookUrl = String(
+    process.env.ABACATEPAY_WEBHOOK_URL ||
+    'https://frosty-store-2.onrender.com/api/abacatepay/webhook'
+  ).trim();
+  // A AbacatePay determina o ambiente pelo prefixo da chave; abc_dev_ é sempre Sandbox.
+  // Não dependa de uma segunda variável que possa ficar ausente ou divergente no Render.
+  const sandboxMode = token.startsWith('abc_dev_');
   let validWebhook = false;
   try {
     const parsed = new URL(webhookUrl);
@@ -217,13 +222,21 @@ function paymentConfiguration() {
       parsed.pathname === '/api/abacatepay/webhook' &&
       !parsed.search && !parsed.hash;
   } catch (_err) {}
+  const sandboxKey = token.startsWith('abc_dev_');
+  const webhookSecretConfigured = secret.length >= 32;
+  const missing = [];
+  if (!sandboxKey) missing.push('ABACATEPAY_API_KEY: configure uma chave de teste iniciada por abc_dev_.');
+  if (!webhookSecretConfigured) missing.push('ABACATEPAY_WEBHOOK_SECRET: configure o segredo do webhook (mínimo de 32 caracteres).');
+  if (!validWebhook) missing.push('ABACATEPAY_WEBHOOK_URL: configure a URL HTTPS pública terminada em /api/abacatepay/webhook.');
+
   return {
-    ready: sandboxMode && token.startsWith('abc_dev_') && secret.length >= 32 && validWebhook,
+    ready: sandboxMode && webhookSecretConfigured && validWebhook,
     environment: sandboxMode ? 'sandbox' : 'blocked',
     apiKeyConfigured: Boolean(token),
-    sandboxKey: token.startsWith('abc_dev_'),
-    webhookSecretConfigured: secret.length >= 32,
-    webhookUrlValid: validWebhook
+    sandboxKey,
+    webhookSecretConfigured,
+    webhookUrlValid: validWebhook,
+    missing
   };
 }
 
@@ -251,7 +264,8 @@ app.get('/api/health', (_req, res) => {
       api_key_configured: payment.apiKeyConfigured,
       sandbox_key: payment.sandboxKey,
       webhook_secret_configured: payment.webhookSecretConfigured,
-      webhook_url_valid: payment.webhookUrlValid
+      webhook_url_valid: payment.webhookUrlValid,
+      setup_missing: payment.missing
     }
   });
 });
