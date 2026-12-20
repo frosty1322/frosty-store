@@ -1,6 +1,6 @@
 # FROST STORE
 
-Loja gamer em desenvolvimento. O backend usa Node.js, Express e SQLite para catálogo, estoque, pedidos e itens digitais. O checkout permanece restrito ao Sandbox do Mercado Pago até concluir testes e revisão por um responsável adulto.
+Loja gamer em desenvolvimento. O backend usa Node.js, Express e SQLite para catálogo, estoque, pedidos e itens digitais. O checkout permanece restrito ao Sandbox do AbacatePay até concluir testes e revisão por um responsável adulto.
 
 ## Executar
 
@@ -31,12 +31,12 @@ Loja gamer em desenvolvimento. O backend usa Node.js, Express e SQLite para cat�
 - Histórico administrativo de alterações em produtos, estoque e cupons, sem registrar os códigos secretos.
 - Área administrativa: o atalho Ctrl+Shift+A solicita o token administrativo. O token é enviado apenas em memória na aba e as rotas de alteração exigem Bearer token.
 - Cabeçalhos de segurança HTTP, ocultação da identificação do Express e HTTPS Strict-Transport-Security quando a conexão chega por TLS.
-- Limites persistidos no SQLite: painel (5 tentativas de entrada/15 min e 300 chamadas administrativas/15 min por IP), login (10/15 min), cadastro (5/hora), criação de pedido (15/15 min), Pix (10/15 min) e webhook (120/min). Respostas bloqueadas retornam HTTP 429 e Retry-After.
+- Limites persistidos no SQLite: painel (5 tentativas de entrada/15 min e 300 chamadas administrativas/15 min por IP), login (10/15 min), cadastro (5/hora), criação de pedido (15/15 min), Pix (10/15 min) e webhook AbacatePay (120/min). Respostas bloqueadas retornam HTTP 429 e Retry-After.
 - Limpeza de sessões expiradas durante novos logins/cadastros e tratamento seguro de cookies malformados.
 - Backup automático do SQLite após a inicialização e a cada 24 horas, mantendo até 7 cópias locais com permissões restritas; com credenciais privadas S3 completas, também envia cada cópia para um bucket externo usando criptografia AES256 no servidor.
 - Cadastro de itens digitais privados pelo painel: em cada produto, use **Adicionar códigos** e cole um código por linha. Os códigos ficam no banco do servidor e não são retornados no catálogo.
-- Criação de Pix pelo servidor com chave de idempotência. O Access Token nunca vai ao navegador.
-- Webhook HMAC-SHA256, consulta do pagamento na API do Mercado Pago e conferência de referência, valor e moeda.
+- Criação de Pix pelo servidor com chave de idempotência. O chave de API nunca vai ao navegador.
+- Webhook HMAC-SHA256, consulta do pagamento na API do AbacatePay e conferência de referência, valor e moeda.
 - Os itens digitais reservados só são marcados como entregues após o webhook confirmar pagamento aprovado.
 - A entrega exige token de acesso aleatório específico do pedido e só é retornada depois do status pago.
 
@@ -51,15 +51,15 @@ Loja gamer em desenvolvimento. O backend usa Node.js, Express e SQLite para cat�
 - `POST /api/orders/:id/pix`
 - `GET /api/orders/:id/status`
 - `GET /api/orders/:id/delivery` — exige o cabeçalho `X-Order-Token`.
-- `POST /api/mercadopago/webhook`
+- `POST /api/abacatepay/webhook`
 
 ## Variáveis privadas
 
 - `FROST_ADMIN_TOKEN`: token aleatório e privado do painel, com pelo menos 32 caracteres; tokens menores são recusados pelo backend.
-- `MP_ACCESS_TOKEN`: Access Token de teste do Mercado Pago (deve começar com `TEST-`).
-- `MP_WEBHOOK_SECRET`: segredo de assinatura dos Webhooks.
-- `MP_WEBHOOK_URL`: URL pública HTTPS do webhook, exatamente `/api/mercadopago/webhook`.
-- `MP_ENVIRONMENT`: deve ser `sandbox`; o backend bloqueia tokens de produção e pagamentos reais nesta etapa.
+- `ABACATEPAY_API_KEY`: chave de API de teste do AbacatePay (deve começar com `TEST-`).
+- `ABACATEPAY_WEBHOOK_SECRET`: segredo de assinatura dos Webhooks.
+- `ABACATEPAY_WEBHOOK_URL`: URL pública HTTPS do webhook, exatamente `/api/abacatepay/webhook`.
+- `ABACATEPAY_ENVIRONMENT`: deve ser `sandbox`; o backend bloqueia tokens de produção e pagamentos reais nesta etapa.
 - `DB_PATH`: caminho persistente do arquivo SQLite (no Render, use `/var/data/frost-store.sqlite` com Persistent Disk montado em `/var/data`).
 - `DB_BACKUP_DIR` (opcional): diretório local das cópias; padrão `<pasta-do-banco>/backups` (no Render, pode ser `/var/data/backups`).
 - `BACKUP_S3_BUCKET`, `BACKUP_S3_REGION`, `BACKUP_S3_ACCESS_KEY_ID`, `BACKUP_S3_SECRET_ACCESS_KEY`: habilitam cópia externa automática para bucket S3 privado. `BACKUP_S3_ENDPOINT` é opcional para provedores compatíveis; `BACKUP_S3_PREFIX` define a pasta/chave inicial.
@@ -79,11 +79,11 @@ A conta de vendedor e credenciais de produção devem ser configuradas por um re
 - Cupons podem ser criados e ativados/desativados no painel; o cliente pode inserir o código no checkout.
 - Não existe carteira de dinheiro real. O saldo em reais continua desativado; Frost Points são recompensa promocional e não equivalem a dinheiro. O resgate de pontos reduz o valor do pedido no checkout.
 - O backup local é automático. O backup externo S3 só começa após configurar as quatro variáveis obrigatórias no Render (`BACKUP_S3_BUCKET`, `BACKUP_S3_REGION`, `BACKUP_S3_ACCESS_KEY_ID`, `BACKUP_S3_SECRET_ACCESS_KEY`) e testar o acesso ao bucket. Crie um bucket privado, restrinja as permissões da chave a gravar/ler apenas a pasta de backup e habilite versionamento/retenção no provedor. Nunca coloque essas credenciais no GitHub ou no chat.
-- O código de pagamento ainda precisa de revisão de conformidade com a documentação atual do Mercado Pago e teste Sandbox completo.
+- O código de pagamento ainda precisa de revisão de conformidade com a documentação atual do AbacatePay e teste Sandbox completo.
 
 ## Configuração de Sandbox
 
-No Render, configure `MP_ENVIRONMENT=sandbox`, um Access Token de teste que comece com `TEST-`, o segredo do Webhook e `MP_WEBHOOK_URL=https://frosty-store-7ij7.onrender.com/api/mercadopago/webhook`. O endpoint `/api/health` mostra apenas indicadores booleanos, sem revelar credenciais. O backend recusa configuração incompleta, token que não seja de teste e notificações marcadas como pagamento real.
+No Render, configure `ABACATEPAY_ENVIRONMENT=sandbox`, um chave de API de teste que comece com `TEST-`, o segredo do Webhook e `ABACATEPAY_WEBHOOK_URL=https://frosty-store-7ij7.onrender.com/api/abacatepay/webhook`. O endpoint `/api/health` mostra apenas indicadores booleanos, sem revelar credenciais. O backend recusa configuração incompleta, token que não seja de teste e notificações marcadas como pagamento real.
 
 ## Antes de produção
 
@@ -93,9 +93,9 @@ No Render, configure `MP_ENVIRONMENT=sandbox`, um Access Token de teste que come
 - Configure o bucket S3 privado e valide a primeira cópia externa; teste a verificação e a restauração em uma cópia separada antes de depender do backup.
 - No Render, confirme que existe Persistent Disk montado em `/var/data` e configure `DB_PATH=/var/data/frost-store.sqlite`.
 - A entrega automática funciona apenas para códigos digitais cadastrados no estoque privado. Contas de terceiros exigem análise dos termos das plataformas; não anuncie transferências proibidas.
-- A configuração de produção permanece desabilitada até os testes e a revisão por um responsável adulto.
+- A configuração de produção permanece desabilitada até os testes e a revisão por um responsável adulto. A AbacatePay informa que a verificação para produção exige CNPJ (MEI/ME aceitos); a conta e essa etapa devem ser tratadas pelo responsável legal/empresarial, sem contornar verificações de idade ou identidade.
 
 ## Documentação
 
-- [Pix Checkout API](https://www.mercadopago.com.br/developers/pt/docs/checkout-api-payments/integration-configuration/integrate-pix)
-- [Webhooks e assinatura](https://www.mercadopago.com.br/developers/pt/docs/your-integrations/notifications/webhooks)
+- [Pix Checkout API](https://www.abacatepay.com.br/developers/pt/docs/checkout-api-payments/integration-configuration/integrate-pix)
+- [Webhooks e assinatura](https://www.abacatepay.com.br/developers/pt/docs/your-integrations/notifications/webhooks)
