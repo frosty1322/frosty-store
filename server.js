@@ -219,10 +219,17 @@ function paymentConfiguration() {
 
 app.get('/api/health', (_req, res) => {
   const payment = paymentConfiguration();
-  res.set('Cache-Control', 'no-store').json({
-    ok: true,
+  let databaseConnected = false;
+  try {
+    db.prepare('SELECT 1 AS connected').get();
+    databaseConnected = true;
+  } catch (_error) {}
+  const healthy = databaseConnected;
+  res.set('Cache-Control', 'no-store').status(healthy ? 200 : 503).json({
+    ok: healthy,
     service: 'FROST STORE backend',
     database: 'postgresql',
+    database_status: healthy ? 'connected' : 'unavailable',
     database_storage: 'neon_managed_postgresql',
     admin_token_configured: Boolean(process.env.FROST_ADMIN_TOKEN && process.env.FROST_ADMIN_TOKEN.length >= 32),
     admin_email_configured: Boolean(ADMIN_ALLOWED_EMAIL),
