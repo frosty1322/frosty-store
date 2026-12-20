@@ -740,7 +740,7 @@ const backupS3 = (() => {
   }
   return {
     bucket,
-    prefix:String(process.env.BACKUP_S3_PREFIX||'frost-store/backups/').replace(/^\\/+|\\/+/g,'').replace(/\\/?$/,'/'),
+    prefix:String(process.env.BACKUP_S3_PREFIX||'frost-store/backups/').split('/').filter(Boolean).join('/')+'/',
     client:new S3Client({region,credentials:{accessKeyId,secretAccessKey},...(endpoint?{endpoint,forcePathStyle:true}:{})})
   };
 })();
