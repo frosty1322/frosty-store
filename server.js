@@ -81,6 +81,7 @@ db.exec(`
     discount_percent INTEGER NOT NULL CHECK(discount_percent BETWEEN 1 AND 80),
     max_uses INTEGER NOT NULL DEFAULT 100,
     used_count INTEGER NOT NULL DEFAULT 0,
+    reserved_count INTEGER NOT NULL DEFAULT 0,
     expires_at TEXT,
     active INTEGER NOT NULL DEFAULT 1
   );
@@ -95,6 +96,8 @@ db.exec(`
   );
 `);
 
+const couponColumns = db.prepare('PRAGMA table_info(coupons)').all().map(c => c.name);
+if (!couponColumns.includes('reserved_count')) db.exec('ALTER TABLE coupons ADD COLUMN reserved_count INTEGER NOT NULL DEFAULT 0');
 const orderColumns = db.prepare('PRAGMA table_info(orders)').all().map(c => c.name);
 if (!orderColumns.includes('access_token_hash')) db.exec('ALTER TABLE orders ADD COLUMN access_token_hash TEXT');
 if (!orderColumns.includes('user_id')) db.exec('ALTER TABLE orders ADD COLUMN user_id INTEGER REFERENCES users(id)');
@@ -370,10 +373,11 @@ app.post('/api/orders', (req, res) => {
       if (total < 1 || total > 1000000) throw new Error('INVALID_TOTAL');
       let discount=0;
       if(couponCode){
-        const coupon=db.prepare("SELECT * FROM coupons WHERE code=? AND active=1 AND used_count<max_uses AND (expires_at IS NULL OR expires_at>=date('now'))").get(couponCode);
+        const coupon=db.prepare("SELECT * FROM coupons WHERE code=? AND active=1 AND used_count+reserved_count<max_uses AND (expires_at IS NULL OR expires_at>=date('now'))").get(couponCode);
         if(!coupon)throw new Error('INVALID_COUPON');
         discount=Math.floor(total*coupon.discount_percent/100);
-        db.prepare('UPDATE coupons SET used_count=used_count+1 WHERE code=?').run(couponCode);
+        const reserved=db.prepare('UPDATE coupons SET reserved_count=reserved_count+1 WHERE code=? AND active=1 AND used_count+reserved_count<max_uses').run(couponCode);
+        if(reserved.changes!==1)throw new Error('INVALID_COUPON');
       }
       total-=discount;
       db.prepare('INSERT INTO orders(id,amount_cents,payer_email,access_token_hash,user_id,coupon_code,discount_cents) VALUES(?,?,?,?,?,?,?)').run(orderId,total,email.trim().toLowerCase(),accessHash,buyer?.id||null,couponCode||null,discount);
@@ -454,6 +458,8 @@ function releaseReservedOrder(orderId, status) {
     const lines = db.prepare('SELECT product_id,quantity FROM order_items WHERE order_id=?').all(orderId);
     lines.forEach(line => db.prepare('UPDATE products SET stock=stock+? WHERE id=?').run(line.quantity,line.product_id));
     db.prepare("UPDATE digital_inventory SET status='available',order_id=NULL WHERE order_id=? AND status='reserved'").run(orderId);
+    const coupon=db.prepare('SELECT coupon_code FROM orders WHERE id=?').get(orderId);
+    if(coupon?.coupon_code)db.prepare('UPDATE coupons SET reserved_count=MAX(0,reserved_count-1) WHERE code=?').run(coupon.coupon_code);
   });
   release();
 }
@@ -493,7 +499,9 @@ app.post('/api/mercadopago/webhook', async (req, res) => {
         const changed=db.prepare("UPDATE orders SET status='paid',paid_at=CURRENT_TIMESTAMP WHERE id=? AND status='pending'").run(order.id);
         if(changed.changes){
           db.prepare("UPDATE digital_inventory SET status='delivered' WHERE order_id=? AND status='reserved'").run(order.id);
-          const buyer=db.prepare('SELECT user_id,amount_cents FROM orders WHERE id=?').get(order.id);
+          const paidOrder=db.prepare('SELECT user_id,amount_cents,coupon_code FROM orders WHERE id=?').get(order.id);
+          if(paidOrder.coupon_code)db.prepare('UPDATE coupons SET reserved_count=MAX(0,reserved_count-1),used_count=used_count+1 WHERE code=?').run(paidOrder.coupon_code);
+          const buyer=paidOrder;
           if(buyer.user_id){
             const points=Math.floor(buyer.amount_cents);
             if(points>0)db.prepare('INSERT OR IGNORE INTO points_ledger(user_id,order_id,points) VALUES(?,?,?)').run(buyer.user_id,order.id,points);
@@ -501,13 +509,7 @@ app.post('/api/mercadopago/webhook', async (req, res) => {
         }
       });approve();
     } else if (['rejected','cancelled'].includes(payment.status) && order.status === 'pending') {
-      const release = db.transaction(() => {
-        db.prepare("UPDATE orders SET status='rejected' WHERE id=? AND status='pending'").run(order.id);
-        const lines = db.prepare('SELECT product_id,quantity FROM order_items WHERE order_id=?').all(order.id);
-        lines.forEach(line => db.prepare('UPDATE products SET stock=stock+? WHERE id=?').run(line.quantity,line.product_id));
-        db.prepare("UPDATE digital_inventory SET status='available',order_id=NULL WHERE order_id=? AND status='reserved'").run(order.id);
-      });
-      release();
+      releaseReservedOrder(order.id, 'rejected');
     }
     res.sendStatus(200);
   } catch (_err) {
