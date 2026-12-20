@@ -7,7 +7,11 @@ const { S3Client, PutObjectCommand } = require('@aws-sdk/client-s3');
 const Database = require('better-sqlite3');
 
 const app = express();
-const dbPath = process.env.DB_PATH ? path.resolve(process.env.DB_PATH) : path.join(__dirname, '..', 'frost-store-data', 'frost-store.sqlite');
+const defaultDbPath = process.env.RENDER_SERVICE_ID ? '/var/data/frost-store.sqlite' : path.join(__dirname, '..', 'frost-store-data', 'frost-store.sqlite');
+const dbPath = path.resolve(process.env.DB_PATH || defaultDbPath);
+if (process.env.RENDER_SERVICE_ID && !dbPath.startsWith('/var/data/')) {
+  console.warn('[database] DB_PATH não está em /var/data; os dados podem ser perdidos em um novo deploy. Configure o Persistent Disk do Render e DB_PATH=/var/data/frost-store.sqlite.');
+}
 fs.mkdirSync(path.dirname(path.resolve(dbPath)), { recursive: true });
 const db = new Database(dbPath);
 db.pragma('journal_mode = WAL');
@@ -355,6 +359,9 @@ app.get('/api/health', (_req, res) => {
     ok: true,
     service: 'FROST STORE backend',
     database: 'sqlite',
+    database_storage: dbPath.startsWith('/var/data/') ? 'render_persistent_disk_path_expected' : 'local_or_ephemeral_path',
+    admin_token_configured: Boolean(process.env.FROST_ADMIN_TOKEN && process.env.FROST_ADMIN_TOKEN.length >= 32),
+    admin_email_configured: Boolean(ADMIN_ALLOWED_EMAIL),
     catalog: 'server_managed',
     payments: payment.ready ? 'abacatepay_sandbox_ready_for_testing' : 'disabled_until_abacatepay_sandbox_configuration_is_valid',
     payment_provider: 'abacatepay',
