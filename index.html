@@ -159,14 +159,14 @@ async function accountAuth(mode){
  const email=document.getElementById('authEmail').value.trim(),password=document.getElementById('authPassword').value,name=document.getElementById('authName').value.trim();
  const status=document.getElementById('authStatus');status.textContent='Conectando...';
  try{
-  const response=await fetch('/api/auth/'+mode,{method:'POST',headers:{'Content-Type':'application/json'},credentials:'same-origin',body:JSON.stringify({email,password,name})});
+  const response=await fetch('/api/auth/'+mode,{method:'POST',headers:{'Content-Type':'application/json'},credentials:'include',cache:'no-store',body:JSON.stringify({email,password,name})});
   const data=await response.json();if(!response.ok)throw new Error(data.message||data.error||'Não foi possível autenticar.');
-  signedInUser=data.user;status.textContent='Conta conectada!';closeModal('loginModal');await loadAccountProfile();openProfile();
+  const account=await loadAccountProfile();if(!account)throw new Error('A conta foi criada, mas a sessão não foi mantida pelo navegador. Use o endereço HTTPS da loja e tente entrar novamente.');signedInUser=account.user;status.textContent='Login salvo! Você continuará conectado neste navegador.';closeModal('loginModal');openProfile();
  }catch(e){status.textContent=e.message}
 }
 async function loadAccountProfile(){
  try{
-  const response=await fetch('/api/auth/me',{credentials:'same-origin',cache:'no-store'});
+  const response=await fetch('/api/auth/me',{credentials:'include',cache:'no-store'});
   if(!response.ok){signedInUser=null;return null}
   const data=await response.json();signedInUser=data.user;
   const title=document.querySelector('#profileModal .profile-identity h2');if(title)title.textContent='Olá, '+(data.user.name||data.user.email);
@@ -174,7 +174,7 @@ async function loadAccountProfile(){
  }catch(_e){signedInUser=null;return null}
 }
 async function logoutAccount(){
- await fetch('/api/auth/logout',{method:'POST',credentials:'same-origin'});
+ await fetch('/api/auth/logout',{method:'POST',credentials:'include',cache:'no-store'});
  signedInUser=null;closeModal('profileModal');show('loginModal');
 }
 async function openProfile(){const account=await loadAccountProfile();if(!account){show('loginModal');return}showProfileSection('summary');show('profileModal')}function show(id){document.getElementById(id).classList.add('show')}function closeModal(id){document.getElementById(id).classList.remove('show')}
