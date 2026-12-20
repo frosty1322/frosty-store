@@ -4,165 +4,22 @@ const path = require('path');
 const crypto = require('crypto');
 const fs = require('fs');
 const { S3Client, PutObjectCommand } = require('@aws-sdk/client-s3');
-const Database = require('better-sqlite3');
+const { PostgresSyncDatabase } = require('./lib/postgres-sync');
 
 const app = express();
-const defaultDbPath = process.env.RENDER_SERVICE_ID ? '/var/data/frost-store.sqlite' : path.join(__dirname, '..', 'frost-store-data', 'frost-store.sqlite');
-const dbPath = path.resolve(process.env.DB_PATH || defaultDbPath);
-if (process.env.RENDER_SERVICE_ID && !dbPath.startsWith('/var/data/')) {
-  console.warn('[database] DB_PATH não está em /var/data; os dados podem ser perdidos em um novo deploy. Configure o Persistent Disk do Render e DB_PATH=/var/data/frost-store.sqlite.');
-}
-fs.mkdirSync(path.dirname(path.resolve(dbPath)), { recursive: true });
-const db = new Database(dbPath);
-db.pragma('journal_mode = WAL');
-db.pragma('foreign_keys = ON');
+const databaseUrl = String(process.env.DATABASE_URL || '').trim();
+const db = new PostgresSyncDatabase(databaseUrl);
 
-db.exec(`
-  CREATE TABLE IF NOT EXISTS products (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    name TEXT NOT NULL,
-    category TEXT NOT NULL CHECK(category IN ('Steam','Roblox')),
-    price_cents INTEGER NOT NULL CHECK(price_cents BETWEEN 500 AND 10000),
-    icon TEXT NOT NULL DEFAULT '🎮',
-    description TEXT NOT NULL DEFAULT '',
-    image_data TEXT,
-    featured INTEGER NOT NULL DEFAULT 0 CHECK(featured IN (0,1)),
-    offer_price_cents INTEGER,
-    offer_expires_at TEXT,
-    stock INTEGER NOT NULL DEFAULT 0 CHECK(stock >= 0),
-    active INTEGER NOT NULL DEFAULT 1,
-    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-  );
-  CREATE TABLE IF NOT EXISTS orders (
-    id TEXT PRIMARY KEY,
-    status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','paid','rejected','cancelled')),
-    payment_id TEXT UNIQUE,
-    amount_cents INTEGER NOT NULL,
-    currency TEXT NOT NULL DEFAULT 'BRL',
-    payer_email TEXT NOT NULL,
-    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    paid_at TEXT
-  );
-  CREATE TABLE IF NOT EXISTS order_items (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    order_id TEXT NOT NULL REFERENCES orders(id),
-    product_id INTEGER NOT NULL REFERENCES products(id),
-    product_name TEXT NOT NULL,
-    unit_price_cents INTEGER NOT NULL,
-    quantity INTEGER NOT NULL CHECK(quantity > 0)
-  );
-  CREATE INDEX IF NOT EXISTS idx_orders_status ON orders(status);
+// O esquema PostgreSQL é aplicado de forma idempotente no início do servidor.
+// A base Neon desta migração começa vazia: nenhum dado SQLite é copiado.
+const schemaPath = path.join(__dirname, 'migrations', '001_postgres_schema.sql');
+db.exec(fs.readFileSync(schemaPath, 'utf8'));
 
-  CREATE TABLE IF NOT EXISTS users (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    email TEXT NOT NULL UNIQUE COLLATE NOCASE,
-    password_salt TEXT NOT NULL,
-    password_hash TEXT NOT NULL,
-    display_name TEXT NOT NULL DEFAULT '',
-    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-  );
-  CREATE TABLE IF NOT EXISTS sessions (
-    token_hash TEXT PRIMARY KEY,
-    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    expires_at INTEGER NOT NULL,
-    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-  );
-  CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id);
-  CREATE TABLE IF NOT EXISTS points_ledger (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    user_id INTEGER NOT NULL REFERENCES users(id),
-    order_id TEXT NOT NULL UNIQUE REFERENCES orders(id),
-    points INTEGER NOT NULL,
-    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-  );
-  CREATE TABLE IF NOT EXISTS product_reviews (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    product_id INTEGER NOT NULL REFERENCES products(id),
-    user_id INTEGER NOT NULL REFERENCES users(id),
-    order_id TEXT NOT NULL REFERENCES orders(id),
-    rating INTEGER NOT NULL CHECK(rating BETWEEN 1 AND 5),
-    comment TEXT NOT NULL DEFAULT '',
-    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    UNIQUE(product_id,user_id,order_id)
-  );
-  CREATE TABLE IF NOT EXISTS coupons (
-    code TEXT PRIMARY KEY COLLATE NOCASE,
-    discount_percent INTEGER NOT NULL CHECK(discount_percent BETWEEN 1 AND 80),
-    max_uses INTEGER NOT NULL DEFAULT 100,
-    used_count INTEGER NOT NULL DEFAULT 0,
-    reserved_count INTEGER NOT NULL DEFAULT 0,
-    expires_at TEXT,
-    active INTEGER NOT NULL DEFAULT 1
-  );
-
-  CREATE TABLE IF NOT EXISTS digital_inventory (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    product_id INTEGER NOT NULL REFERENCES products(id),
-    secret TEXT NOT NULL,
-    status TEXT NOT NULL DEFAULT 'available' CHECK(status IN ('available','reserved','delivered')),
-    order_id TEXT REFERENCES orders(id),
-    UNIQUE(product_id, secret)
-  );
-  CREATE TABLE IF NOT EXISTS rate_limits (
-    key TEXT PRIMARY KEY,
-    window_started_at INTEGER NOT NULL,
-    hits INTEGER NOT NULL
-  );
-  CREATE TABLE IF NOT EXISTS admin_audit_log (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    action TEXT NOT NULL, entity_type TEXT NOT NULL, entity_id TEXT,
-    details_json TEXT NOT NULL DEFAULT '{}', ip_hash TEXT,
-    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-  );
-  CREATE TABLE IF NOT EXISTS admin_devices (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    device_hash TEXT NOT NULL UNIQUE,
-    email TEXT NOT NULL COLLATE NOCASE,
-    label TEXT NOT NULL DEFAULT 'Dispositivo',
-    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    last_used_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-  );
-  CREATE TABLE IF NOT EXISTS admin_device_requests (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    device_hash TEXT NOT NULL UNIQUE,
-    email TEXT NOT NULL COLLATE NOCASE,
-    label TEXT NOT NULL DEFAULT 'Dispositivo',
-    requested_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    expires_at INTEGER NOT NULL
-  );
-  CREATE INDEX IF NOT EXISTS idx_admin_audit_created ON admin_audit_log(created_at);
-  CREATE TABLE IF NOT EXISTS processed_payment_events (
-    event_id TEXT PRIMARY KEY,
-    payment_id TEXT NOT NULL,
-    processed_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-  );
-  CREATE TABLE IF NOT EXISTS app_migrations (name TEXT PRIMARY KEY, applied_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
-`);
-
-const productColumns = db.prepare('PRAGMA table_info(products)').all().map(c => c.name);
-if (!productColumns.includes('image_data')) db.exec('ALTER TABLE products ADD COLUMN image_data TEXT');
-if (!productColumns.includes('featured')) db.exec('ALTER TABLE products ADD COLUMN featured INTEGER NOT NULL DEFAULT 0');
-if (!productColumns.includes('offer_price_cents')) db.exec('ALTER TABLE products ADD COLUMN offer_price_cents INTEGER');
-if (!productColumns.includes('offer_expires_at')) db.exec('ALTER TABLE products ADD COLUMN offer_expires_at TEXT');
-// Produtos que vieram do catálogo demonstrativo inicial nunca devem aparecer como ofertas reais.
+// Estoque público é sempre derivado dos códigos digitais realmente disponíveis.
 db.prepare("UPDATE products SET active=0 WHERE name IN (?,?,?,?,?,?)").run(
   'Key Steam Aleatória','Key Steam Aleatória • Surpresa','Key Steam Aleatória • Premium',
   'Conta Blox Fruits • Exemplo','Conta Blox Fruits • Especial','Key Steam Aleatória • Deluxe'
 );
-
-const couponColumns = db.prepare('PRAGMA table_info(coupons)').all().map(c => c.name);
-if (!couponColumns.includes('reserved_count')) db.exec('ALTER TABLE coupons ADD COLUMN reserved_count INTEGER NOT NULL DEFAULT 0');
-const orderColumns = db.prepare('PRAGMA table_info(orders)').all().map(c => c.name);
-if (!orderColumns.includes('access_token_hash')) db.exec('ALTER TABLE orders ADD COLUMN access_token_hash TEXT');
-if (!orderColumns.includes('user_id')) db.exec('ALTER TABLE orders ADD COLUMN user_id INTEGER REFERENCES users(id)');
-if (!orderColumns.includes('coupon_code')) db.exec('ALTER TABLE orders ADD COLUMN coupon_code TEXT');
-if (!orderColumns.includes('discount_cents')) db.exec('ALTER TABLE orders ADD COLUMN discount_cents INTEGER NOT NULL DEFAULT 0');
-if (!orderColumns.includes('redeemed_points')) db.exec('ALTER TABLE orders ADD COLUMN redeemed_points INTEGER NOT NULL DEFAULT 0');
-if (!orderColumns.includes('payment_attempted_at')) db.exec('ALTER TABLE orders ADD COLUMN payment_attempted_at TEXT');
-db.exec("CREATE TABLE IF NOT EXISTS point_redemptions (order_id TEXT PRIMARY KEY REFERENCES orders(id), user_id INTEGER NOT NULL REFERENCES users(id), points INTEGER NOT NULL CHECK(points>0), status TEXT NOT NULL CHECK(status IN ('reserved','used')))" );
-// O catálogo começa vazio: nenhum produto fictício é cadastrado automaticamente.
-
-// Estoque público é sempre derivado do inventário digital realmente disponível.
 db.prepare("UPDATE products SET stock=(SELECT COUNT(*) FROM digital_inventory WHERE product_id=products.id AND status='available')").run();
 
 app.disable('x-powered-by');
@@ -179,7 +36,7 @@ app.use((req, res, next) => {
 app.use(express.json({ limit: '2mb', verify: (req, _res, buffer) => { if (req.path === '/api/abacatepay/webhook') req.rawBody = Buffer.from(buffer); } }));
 app.use(express.static(__dirname, { dotfiles: 'deny', index: 'index.html' }));
 
-// Limites persistidos no SQLite: continuam valendo mesmo após reinício do processo.
+// Limites de requisição persistidos no PostgreSQL.
 function rateLimit(name, maxHits, windowMs) {
   return (req, res, next) => {
     const now = Date.now();
@@ -358,7 +215,7 @@ app.get('/api/health', (_req, res) => {
   res.set('Cache-Control', 'no-store').json({
     ok: true,
     service: 'FROST STORE backend',
-    database: 'sqlite',
+    database: 'postgresql',
     database_storage: dbPath.startsWith('/var/data/') ? 'render_persistent_disk_path_expected' : 'local_or_ephemeral_path',
     admin_token_configured: Boolean(process.env.FROST_ADMIN_TOKEN && process.env.FROST_ADMIN_TOKEN.length >= 32),
     admin_email_configured: Boolean(ADMIN_ALLOWED_EMAIL),
@@ -617,7 +474,7 @@ app.get('/api/account/points',requireUser,(req,res)=>{
   const earned=db.prepare('SELECT COALESCE(SUM(points),0) AS n FROM points_ledger WHERE user_id=?').get(req.user.id).n;
   const spent=db.prepare("SELECT COALESCE(SUM(points),0) AS n FROM point_redemptions WHERE user_id=? AND status IN ('reserved','used')").get(req.user.id).n;
   const total=earned-spent;
-  const redemptions=db.prepare('SELECT order_id,points,status FROM point_redemptions WHERE user_id=? ORDER BY rowid DESC LIMIT 100').all(req.user.id);
+  const redemptions=db.prepare('SELECT order_id,points,status FROM point_redemptions WHERE user_id=? ORDER BY created_at DESC LIMIT 100').all(req.user.id);
   res.set('Cache-Control','no-store').json({balance:total,entries:rows,redemptions});
 });
 app.post('/api/reviews',requireUser,(req,res)=>{
@@ -901,66 +758,17 @@ app.get('/api/orders/:id/delivery',(req,res)=>{
   res.set('Cache-Control','no-store').json({status:'delivered',items});
 });
 
-// Backup SQLite diário no disco persistente. Para recuperação contra perda do disco,
-// configure também uma cópia externa no provedor; este backup local não substitui off-site.
-const backupDir = process.env.DB_BACKUP_DIR
-  ? path.resolve(process.env.DB_BACKUP_DIR)
-  : path.join(path.dirname(path.resolve(dbPath)), 'backups');
-let backupRunning = false;
-const backupS3 = (() => {
-  const bucket=String(process.env.BACKUP_S3_BUCKET||'').trim();
-  const region=String(process.env.BACKUP_S3_REGION||'').trim();
-  const accessKeyId=String(process.env.BACKUP_S3_ACCESS_KEY_ID||'').trim();
-  const secretAccessKey=String(process.env.BACKUP_S3_SECRET_ACCESS_KEY||'').trim();
-  const endpoint=String(process.env.BACKUP_S3_ENDPOINT||'').trim();
-  const configured=[bucket,region,accessKeyId,secretAccessKey].every(Boolean);
-  if(!configured){
-    if(bucket||region||accessKeyId||secretAccessKey)console.warn('[backup] Configuração S3 incompleta; cópia externa desativada.');
-    return null;
-  }
-  return {
-    bucket,
-    prefix:String(process.env.BACKUP_S3_PREFIX||'frost-store/backups/').split('/').filter(Boolean).join('/')+'/',
-    client:new S3Client({region,credentials:{accessKeyId,secretAccessKey},...(endpoint?{endpoint,forcePathStyle:true}:{})})
-  };
-})();
-async function uploadBackupOffsite(file) {
-  if(!backupS3)return false;
-  const key=backupS3.prefix+path.basename(file);
-  await backupS3.client.send(new PutObjectCommand({
-    Bucket:backupS3.bucket,Key:key,Body:fs.createReadStream(file),
-    ContentType:'application/vnd.sqlite3',ServerSideEncryption:'AES256'
-  }));
-  console.log('[backup] Cópia externa enviada:',key);
-  return true;
-}
-async function createDatabaseBackup() {
-  if (backupRunning) return;
-  backupRunning = true;
-  try {
-    fs.mkdirSync(backupDir, { recursive: true, mode: 0o700 });
-    try { fs.chmodSync(backupDir, 0o700); } catch (_err) {}
-    const stamp = new Date().toISOString().replace(/[:.]/g, '-');
-    const destination = path.join(backupDir, `frost-store-${stamp}.sqlite`);
-    await db.backup(destination);
-    try { fs.chmodSync(destination, 0o600); } catch (_err) {}
-    if(backupS3)await uploadBackupOffsite(destination);
-    const backups = fs.readdirSync(backupDir)
-      .filter(name => /^frost-store-.*\.sqlite$/.test(name))
-      .map(name => ({ name, time: fs.statSync(path.join(backupDir, name)).mtimeMs }))
-      .sort((a, b) => b.time - a.time);
-    backups.slice(7).forEach(item => fs.unlinkSync(path.join(backupDir, item.name)));
-    console.log('[backup] Cópia SQLite concluída:', path.basename(destination));
-  } catch (err) {
-    console.error('[backup] Falha ao criar cópia SQLite:', err.message);
-  } finally {
-    backupRunning = false;
-  }
-}
-const backupTimer = setInterval(createDatabaseBackup, 24 * 60 * 60 * 1000);
-backupTimer.unref();
-const initialBackupTimer = setTimeout(createDatabaseBackup, 60 * 1000);
-initialBackupTimer.unref();
-
+// Os backups e a restauração do PostgreSQL são gerenciados pelo Neon.
 const port = Number(process.env.PORT || 3000);
-app.listen(port, () => console.log(`FROST STORE backend em http://localhost:${port}`));
+const server = app.listen(port, () => console.log(`FROST STORE backend PostgreSQL em http://localhost:${port}`));
+
+function shutdown(signal) {
+  console.log(`[server] Recebido ${signal}; encerrando conexões.`);
+  server.close(() => {
+    try { db.close(); } catch (error) { console.error('[database] Erro ao fechar conexão:', error.message); }
+    process.exit(0);
+  });
+  setTimeout(() => process.exit(1), 10000).unref();
+}
+process.on('SIGTERM', () => shutdown('SIGTERM'));
+process.on('SIGINT', () => shutdown('SIGINT'));
