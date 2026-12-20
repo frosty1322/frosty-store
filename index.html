@@ -112,6 +112,51 @@ const defaultProducts=[
 ];
 let products = [];
 let catalogLoaded = false;
+
+function renderProductCard(p){
+ const image=p.image_data
+   ? `<img src="${p.image_data}" alt="${escapeReviewText(p.name)}" loading="lazy" style="width:100%;height:100%;object-fit:contain">`
+   : escapeReviewText(p.icon||'🎮');
+ const hasOffer=Number(p.offer_price_cents)>0;
+ const original=hasOffer?Number(p.base_price||p.price):null;
+ return `<article class="product">
+  <div class="thumb">${image}</div>
+  <div class="pbody">
+   <span class="tag">${escapeReviewText(p.cat||'Produto')}${p.featured?' · Destaque':''}</span>
+   <h3>${escapeReviewText(p.name)}</h3>
+   <p class="muted">${escapeReviewText(p.desc||'Confira os detalhes deste produto.')}</p>
+   <div>${hasOffer&&original>Number(p.price)?`<s class="muted">${money(original)}</s> `:''}<strong class="price">${money(p.price)}</strong></div>
+   <div class="pfoot"><span class="stock">${Number(p.stock)>0?Number(p.stock)+' disponível(is)':'Indisponível'}</span>
+    <span><button class="btn small" onclick="detail(${p.id})">Ver</button>
+    <button class="btn primary small" ${Number(p.stock)<1?'disabled':''} onclick="addCart(${p.id})">Adicionar</button></span>
+   </div>
+  </div>
+ </article>`;
+}
+function renderProducts(){
+ const host=document.getElementById('products');
+ const featuredHost=document.getElementById('featuredProducts');
+ const search=(document.getElementById('search')?.value||'').trim().toLocaleLowerCase('pt-BR');
+ const category=document.getElementById('category')?.value||'all';
+ const priceFilter=document.getElementById('price')?.value||'all';
+ const sort=document.getElementById('sort')?.value||'recommended';
+ let visible=products.filter(p=>{
+  if(category!=='all'&&p.cat!==category)return false;
+  if(search&&!String(p.name||'').toLocaleLowerCase('pt-BR').includes(search)&&!String(p.desc||'').toLocaleLowerCase('pt-BR').includes(search))return false;
+  const price=Number(p.price)||0;
+  if(priceFilter==='under25'&&price>25)return false;
+  if(priceFilter==='25to50'&&(price<25||price>50))return false;
+  if(priceFilter==='over50'&&price<=50)return false;
+  return true;
+ });
+ if(sort==='low')visible.sort((a,b)=>a.price-b.price);
+ else if(sort==='high')visible.sort((a,b)=>b.price-a.price);
+ else if(sort==='name')visible.sort((a,b)=>String(a.name).localeCompare(String(b.name),'pt-BR'));
+ else visible.sort((a,b)=>Number(Boolean(b.featured))-Number(Boolean(a.featured)));
+ if(host)host.innerHTML=visible.length?visible.map(renderProductCard).join(''):'<div class="empty">Nenhum produto encontrado com esses filtros.</div>';
+ const featured=products.filter(p=>p.featured||Number(p.offer_price_cents)>0);
+ if(featuredHost)featuredHost.innerHTML=featured.length?featured.map(renderProductCard).join(''):'<div class="empty">Ainda não há produtos em destaque ou ofertas ativas.</div>';
+}
 async function loadServerCatalog(){
   const target=document.getElementById('products');
   if(target)target.innerHTML='<div class="empty">Carregando catálogo do servidor...</div>';
@@ -128,7 +173,9 @@ async function loadServerCatalog(){
   }catch(error){
     // Não apaga o carrinho salvo quando o catálogo estiver temporariamente indisponível.
     catalogLoaded=false;
-    if(target)target.innerHTML='<div class="empty">Não foi possível carregar o catálogo do servidor. Seu carrinho foi preservado; tente atualizar a página.</div>';
+    if(target)target.innerHTML='<div class="empty">Não foi possível carregar os produtos. Verifique a conexão e tente novamente.</div>';
+    const featuredTarget=document.getElementById('featuredProducts');
+    if(featuredTarget)featuredTarget.innerHTML='<div class="empty">Não foi possível carregar os destaques agora.</div>';
     updateCart();
   }
 }
