@@ -21,6 +21,10 @@ db.exec(`
     price_cents INTEGER NOT NULL CHECK(price_cents BETWEEN 500 AND 10000),
     icon TEXT NOT NULL DEFAULT '🎮',
     description TEXT NOT NULL DEFAULT '',
+    image_data TEXT,
+    featured INTEGER NOT NULL DEFAULT 0 CHECK(featured IN (0,1)),
+    offer_price_cents INTEGER,
+    offer_expires_at TEXT,
     stock INTEGER NOT NULL DEFAULT 0 CHECK(stock >= 0),
     active INTEGER NOT NULL DEFAULT 1,
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
@@ -109,6 +113,17 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS idx_admin_audit_created ON admin_audit_log(created_at);
 `);
 
+const productColumns = db.prepare('PRAGMA table_info(products)').all().map(c => c.name);
+if (!productColumns.includes('image_data')) db.exec('ALTER TABLE products ADD COLUMN image_data TEXT');
+if (!productColumns.includes('featured')) db.exec('ALTER TABLE products ADD COLUMN featured INTEGER NOT NULL DEFAULT 0');
+if (!productColumns.includes('offer_price_cents')) db.exec('ALTER TABLE products ADD COLUMN offer_price_cents INTEGER');
+if (!productColumns.includes('offer_expires_at')) db.exec('ALTER TABLE products ADD COLUMN offer_expires_at TEXT');
+// Produtos que vieram do catálogo demonstrativo inicial nunca devem aparecer como ofertas reais.
+db.prepare("UPDATE products SET active=0 WHERE name IN (?,?,?,?,?,?)").run(
+  'Key Steam Aleatória','Key Steam Aleatória • Surpresa','Key Steam Aleatória • Premium',
+  'Conta Blox Fruits • Exemplo','Conta Blox Fruits • Especial','Key Steam Aleatória • Deluxe'
+);
+
 const couponColumns = db.prepare('PRAGMA table_info(coupons)').all().map(c => c.name);
 if (!couponColumns.includes('reserved_count')) db.exec('ALTER TABLE coupons ADD COLUMN reserved_count INTEGER NOT NULL DEFAULT 0');
 const orderColumns = db.prepare('PRAGMA table_info(orders)').all().map(c => c.name);
@@ -118,20 +133,7 @@ if (!orderColumns.includes('coupon_code')) db.exec('ALTER TABLE orders ADD COLUM
 if (!orderColumns.includes('discount_cents')) db.exec('ALTER TABLE orders ADD COLUMN discount_cents INTEGER NOT NULL DEFAULT 0');
 if (!orderColumns.includes('redeemed_points')) db.exec('ALTER TABLE orders ADD COLUMN redeemed_points INTEGER NOT NULL DEFAULT 0');
 db.exec("CREATE TABLE IF NOT EXISTS point_redemptions (order_id TEXT PRIMARY KEY REFERENCES orders(id), user_id INTEGER NOT NULL REFERENCES users(id), points INTEGER NOT NULL CHECK(points>0), status TEXT NOT NULL CHECK(status IN ('reserved','used')))" );
-const seed = db.prepare('SELECT COUNT(*) AS n FROM products').get().n;
-if (!seed) {
-  const insert = db.prepare('INSERT INTO products (id,name,category,price_cents,icon,description,stock) VALUES (?,?,?,?,?,?,?)');
-  const rows = [
-    [1,'Key Steam Aleatória','Steam',990,'🎲','Key de um jogo Steam selecionado aleatoriamente. Confira região e condições antes da compra.',8],
-    [2,'Key Steam Aleatória • Surpresa','Steam',2490,'🎮','Key surpresa de jogo Steam; condições devem ser informadas antes da compra.',5],
-    [3,'Key Steam Aleatória • Premium','Steam',4990,'✨','Key aleatória de jogo Steam dentro da faixa anunciada.',3],
-    [4,'Conta Blox Fruits • Exemplo','Roblox',1490,'🍈','Produto de demonstração. Verifique os termos da plataforma antes de qualquer transferência.',2],
-    [5,'Conta Blox Fruits • Especial','Roblox',3990,'💎','Produto ilustrativo para catálogo.',1],
-    [6,'Key Steam Aleatória • Deluxe','Steam',8990,'👑','Key aleatória de jogo Steam em faixa premium.',1]
-  ];
-  const tx = db.transaction(items => items.forEach(p => insert.run(...p)));
-  tx(rows);
-}
+// O catálogo começa vazio: nenhum produto fictício é cadastrado automaticamente.
 
 // Estoque público é sempre derivado do inventário digital realmente disponível.
 db.prepare("UPDATE products SET stock=(SELECT COUNT(*) FROM digital_inventory WHERE product_id=products.id AND status='available')").run();
@@ -147,7 +149,7 @@ app.use((req, res, next) => {
   if (req.secure) res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
   next();
 });
-app.use(express.json({ limit: '100kb' }));
+app.use(express.json({ limit: '2mb' }));
 app.use(express.static(__dirname, { dotfiles: 'deny', index: 'index.html' }));
 
 // Limites persistidos no SQLite: continuam valendo mesmo após reinício do processo.
@@ -272,8 +274,11 @@ app.get('/api/health', (_req, res) => {
 });
 
 app.get('/api/products', (_req, res) => {
-  const products = db.prepare('SELECT id,name,category AS cat,price_cents,icon,description AS desc,stock FROM products WHERE active=1 ORDER BY id').all()
-    .map(p => ({ ...p, price: p.price_cents / 100, price_cents: undefined }));
+  const products = db.prepare(`SELECT id,name,category AS cat,price_cents,icon,description AS desc,stock,image_data,featured,
+    CASE WHEN offer_price_cents IS NOT NULL AND offer_expires_at IS NOT NULL AND datetime(offer_expires_at)>datetime('now') THEN offer_price_cents ELSE NULL END AS offer_price_cents,
+    CASE WHEN offer_price_cents IS NOT NULL AND offer_expires_at IS NOT NULL AND datetime(offer_expires_at)>datetime('now') THEN offer_expires_at ELSE NULL END AS offer_expires_at
+    FROM products WHERE active=1 ORDER BY featured DESC,id`).all()
+    .map(p => ({ ...p, base_price: p.price_cents / 100, price: (p.offer_price_cents || p.price_cents) / 100, price_cents: undefined, offer_price_cents: p.offer_price_cents == null ? undefined : p.offer_price_cents / 100 }));
   res.set('Cache-Control', 'no-store').json(products);
 });
 
@@ -311,6 +316,43 @@ app.patch('/api/admin/products/:id', adminOnly, (req, res) => {
     .run(name,cat,price,stock,icon.slice(0,12),desc.slice(0,2000),id);
   auditAdmin(req,'product.update','product',id,{category:cat,price_cents:price,stock_changed:req.body.stock!==undefined});
   res.json({ ok: true });
+});
+
+app.put('/api/admin/products/:id/image',adminOnly,(req,res)=>{
+  const id=Number(req.params.id),product=db.prepare('SELECT id FROM products WHERE id=? AND active=1').get(id);
+  if(!product)return res.sendStatus(404);
+  const image= req.body?.image_data;
+  if(image!==null && (typeof image!=='string' || image.length>1400000 ||
+     !/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/]+={0,2}$/.test(image))) {
+    return res.status(400).json({error:'INVALID_IMAGE',message:'Envie PNG, JPG ou WEBP de até 1 MB.'});
+  }
+  db.prepare('UPDATE products SET image_data=? WHERE id=?').run(image,id);
+  auditAdmin(req,image?'product.image.update':'product.image.remove','product',id,{has_image:Boolean(image)});
+  res.json({ok:true,has_image:Boolean(image)});
+});
+app.patch('/api/admin/products/:id/featured',adminOnly,(req,res)=>{
+  const id=Number(req.params.id),featured=req.body?.featured===true?1:req.body?.featured===false?0:-1;
+  if(featured<0)return res.status(400).json({error:'INVALID_FEATURED'});
+  const result=db.prepare('UPDATE products SET featured=? WHERE id=? AND active=1').run(featured,id);
+  if(!result.changes)return res.sendStatus(404);
+  auditAdmin(req,featured?'product.feature':'product.unfeature','product',id,{featured:Boolean(featured)});
+  res.json({ok:true,featured:Boolean(featured)});
+});
+app.patch('/api/admin/products/:id/offer',adminOnly,(req,res)=>{
+  const id=Number(req.params.id),product=db.prepare('SELECT id,price_cents FROM products WHERE id=? AND active=1').get(id);
+  if(!product)return res.sendStatus(404);
+  if(req.body?.clear===true){
+    db.prepare('UPDATE products SET offer_price_cents=NULL,offer_expires_at=NULL WHERE id=?').run(id);
+    auditAdmin(req,'product.offer.remove','product',id);
+    return res.json({ok:true,offer:null});
+  }
+  const offer=cents(req.body?.price),expires=String(req.body?.expires_at||'');
+  const expiry=Date.parse(expires);
+  if(!Number.isInteger(offer)||offer<1||offer>=product.price_cents||!Number.isFinite(expiry)||expiry<=Date.now()||expiry>Date.now()+90*24*60*60*1000)
+    return res.status(400).json({error:'INVALID_OFFER',message:'A oferta deve ser menor que o preço normal e vencer em até 90 dias.'});
+  db.prepare('UPDATE products SET offer_price_cents=?,offer_expires_at=? WHERE id=?').run(offer,new Date(expiry).toISOString(),id);
+  auditAdmin(req,'product.offer.set','product',id,{offer_price_cents:offer,expires_at:new Date(expiry).toISOString()});
+  res.json({ok:true,offer_price:Number(money(offer)),expires_at:new Date(expiry).toISOString()});
 });
 
 app.post('/api/admin/products/:id/digital-items',adminOnly,(req,res)=>{
@@ -368,6 +410,7 @@ app.get('/api/admin/products',adminOnly,(_req,res)=>{
     COALESCE(SUM(CASE WHEN d.status='available' THEN 1 ELSE 0 END),0) AS available_codes,
     COALESCE(SUM(CASE WHEN d.status='reserved' THEN 1 ELSE 0 END),0) AS reserved_codes,
     COALESCE(SUM(CASE WHEN d.status='delivered' THEN 1 ELSE 0 END),0) AS delivered_codes
+    ,p.image_data,p.featured,p.offer_price_cents,p.offer_expires_at
     FROM products p LEFT JOIN digital_inventory d ON d.product_id=p.id GROUP BY p.id ORDER BY p.id DESC`).all();
   res.set('Cache-Control','no-store').json(rows.map(p=>({...p,price:Number(money(p.price_cents)),price_cents:undefined})));
 });
@@ -536,8 +579,10 @@ app.post('/api/orders', rateLimit('create-order',15,15*60*1000), (req, res) => {
         if (!product || product.stock < qty) throw new Error('OUT_OF_STOCK');
         const digital=db.prepare("SELECT id FROM digital_inventory WHERE product_id=? AND status='available' ORDER BY id LIMIT ?").all(id,qty);
         if(digital.length!==qty)throw new Error('DIGITAL_STOCK_UNAVAILABLE');
-        total += product.price_cents * qty;
-        lines.push({ product, qty, digital });
+        const offerActive = product.offer_price_cents && product.offer_expires_at && Date.parse(product.offer_expires_at) > Date.now();
+        const unitPrice = offerActive ? product.offer_price_cents : product.price_cents;
+        total += unitPrice * qty;
+        lines.push({ product, qty, digital, unit_price_cents: unitPrice });
       }
       if (total < 1 || total > 1000000) throw new Error('INVALID_TOTAL');
       let discount=0;
@@ -571,7 +616,7 @@ app.post('/api/orders', rateLimit('create-order',15,15*60*1000), (req, res) => {
         digital.forEach(item=>{if(reserve.run(orderId,item.id).changes!==1)throw new Error('DIGITAL_STOCK_UNAVAILABLE')});
       }
       const addLine = db.prepare('INSERT INTO order_items(order_id,product_id,product_name,unit_price_cents,quantity) VALUES(?,?,?,?,?)');
-      lines.forEach(({product,qty}) => addLine.run(orderId,product.id,product.name,product.price_cents,qty));
+      lines.forEach(({product,qty,unit_price_cents}) => addLine.run(orderId,product.id,product.name,unit_price_cents,qty));
       return total;
     });
     const total = create();
