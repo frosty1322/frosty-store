@@ -4,7 +4,7 @@ Loja gamer em desenvolvimento. O backend usa Node.js, Express e SQLite para cat�
 
 ## Executar
 
-1. Use Node.js 20 ou superior.
+1. Use Node.js 22 ou superior.
 2. Execute `npm install`.
 3. Copie `.env.example` para `.env`.
 4. Configure as variáveis privadas no servidor, nunca no HTML ou GitHub.
@@ -22,7 +22,11 @@ Loja gamer em desenvolvimento. O backend usa Node.js, Express e SQLite para cat�
 - Cupons reservam o uso enquanto o pedido aguarda pagamento; só contam como utilizados após confirmação e são liberados em pedidos rejeitados ou falhos.
 - Cupons percentuais com limite de usos e validade, gerenciados no painel administrativo.
 - Estatísticas de pedidos e faturamento confirmado no painel administrativo.
-- Área administrativa: o atalho Ctrl+Shift+A solicita o token administrativo. O token é enviado apenas em memória na aba e protegido por HTTPS na hospedagem. As rotas de alteração exigem Bearer token.
+- Área administrativa: o atalho Ctrl+Shift+A solicita o token administrativo. O token é enviado apenas em memória na aba e as rotas de alteração exigem Bearer token.
+- Cabeçalhos de segurança HTTP, ocultação da identificação do Express e HTTPS Strict-Transport-Security quando a conexão chega por TLS.
+- Limites persistidos no SQLite: painel (5 tentativas/15 min por IP), login (10/15 min), cadastro (5/hora), criação de pedido (15/15 min), Pix (10/15 min) e webhook (120/min). Respostas bloqueadas retornam HTTP 429 e Retry-After.
+- Limpeza de sessões expiradas durante novos logins/cadastros e tratamento seguro de cookies malformados.
+- Backup automático do SQLite após a inicialização e a cada 24 horas, mantendo até 7 cópias locais com permissões restritas.
 - Cadastro de itens digitais privados pelo painel: em cada produto, use **Adicionar códigos** e cole um código por linha. Os códigos ficam no banco do servidor e não são retornados no catálogo.
 - Criação de Pix pelo servidor com chave de idempotência. O Access Token nunca vai ao navegador.
 - Webhook HMAC-SHA256, consulta do pagamento na API do Mercado Pago e conferência de referência, valor e moeda.
@@ -49,17 +53,19 @@ Loja gamer em desenvolvimento. O backend usa Node.js, Express e SQLite para cat�
 - `MP_WEBHOOK_SECRET`: segredo de assinatura dos Webhooks.
 - `MP_WEBHOOK_URL`: URL pública HTTPS do webhook, exatamente `/api/mercadopago/webhook`.
 - `MP_ENVIRONMENT`: deve ser `sandbox`; o backend bloqueia tokens de produção e pagamentos reais nesta etapa.
-- `DB_PATH`: caminho persistente do arquivo SQLite.
+- `DB_PATH`: caminho persistente do arquivo SQLite (no Render, use `/var/data/frost-store.sqlite` com Persistent Disk montado em `/var/data`).
+- `DB_BACKUP_DIR` (opcional): diretório local das cópias; padrão `<pasta-do-banco>/backups` (no Render, pode ser `/var/data/backups`).
 
 A conta de vendedor e credenciais de produção devem ser configuradas por um responsável adulto no painel de variáveis privadas da hospedagem. Nunca cole credenciais em conversas, HTML, commits ou repositórios.
 
 ## Limitações atuais
 
-- O login/cadastro e as APIs de conta estão conectados, mas ainda não há recuperação de senha, verificação de e-mail, login Google nem proteção antiabuso/rate limit completa.
+- Ainda não há recuperação de senha, verificação de e-mail ou login Google.
+- O rate limit é por IP e armazenado no SQLite; em uma implantação com várias instâncias independentes, será necessário um limitador compartilhado. O limite não substitui monitoramento nem proteção anti-DDoS do provedor.
 - O formulário de avaliações fica nos detalhes do produto e só aparece para clientes autenticados com compra paga elegível.
 - Cupons podem ser criados e ativados/desativados no painel; o cliente pode inserir o código no checkout.
 - Não existe carteira de dinheiro real. O saldo em reais continua desativado; Frost Points são recompensa promocional e não equivalem a dinheiro. O resgate de pontos reduz o valor do pedido no checkout.
-- Backup automático externo ainda precisa ser configurado no provedor/armazenamento privado.
+- O backup automático implementado é local, no mesmo volume do banco. Configure também backup externo/off-site no provedor ou em armazenamento privado: cópias no mesmo disco não protegem contra perda desse disco.
 - O código de pagamento ainda precisa de revisão de conformidade com a documentação atual do Mercado Pago e teste Sandbox completo.
 
 ## Configuração de Sandbox
@@ -71,7 +77,8 @@ No Render, configure `MP_ENVIRONMENT=sandbox`, um Access Token de teste que come
 - Hospede o backend em serviço Node.js com armazenamento persistente e HTTPS. GitHub Pages, sozinho, não executa Express nem mantém SQLite.
 - Configure primeiro credenciais de teste e URL pública de webhook.
 - Teste pedido, estoque insuficiente, assinatura inválida, webhook repetido, valor adulterado, pagamento aprovado/rejeitado e entrega protegida.
-- Configure backup privado do banco e política de retenção dos códigos digitais.
+- Configure backup externo/off-site do banco e teste a restauração; o backup local automático não substitui essa cópia.
+- No Render, confirme que existe Persistent Disk montado em `/var/data` e configure `DB_PATH=/var/data/frost-store.sqlite`.
 - A entrega automática funciona apenas para códigos digitais cadastrados no estoque privado. Contas de terceiros exigem análise dos termos das plataformas; não anuncie transferências proibidas.
 - A configuração de produção permanece desabilitada até os testes e a revisão por um responsável adulto.
 
