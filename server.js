@@ -43,6 +43,48 @@ db.exec(`
     quantity INTEGER NOT NULL CHECK(quantity > 0)
   );
   CREATE INDEX IF NOT EXISTS idx_orders_status ON orders(status);
+
+  CREATE TABLE IF NOT EXISTS users (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    email TEXT NOT NULL UNIQUE COLLATE NOCASE,
+    password_salt TEXT NOT NULL,
+    password_hash TEXT NOT NULL,
+    display_name TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+  );
+  CREATE TABLE IF NOT EXISTS sessions (
+    token_hash TEXT PRIMARY KEY,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    expires_at INTEGER NOT NULL,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+  );
+  CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id);
+  CREATE TABLE IF NOT EXISTS points_ledger (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL REFERENCES users(id),
+    order_id TEXT NOT NULL UNIQUE REFERENCES orders(id),
+    points INTEGER NOT NULL,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+  );
+  CREATE TABLE IF NOT EXISTS product_reviews (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    product_id INTEGER NOT NULL REFERENCES products(id),
+    user_id INTEGER NOT NULL REFERENCES users(id),
+    order_id TEXT NOT NULL REFERENCES orders(id),
+    rating INTEGER NOT NULL CHECK(rating BETWEEN 1 AND 5),
+    comment TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE(product_id,user_id,order_id)
+  );
+  CREATE TABLE IF NOT EXISTS coupons (
+    code TEXT PRIMARY KEY COLLATE NOCASE,
+    discount_percent INTEGER NOT NULL CHECK(discount_percent BETWEEN 1 AND 80),
+    max_uses INTEGER NOT NULL DEFAULT 100,
+    used_count INTEGER NOT NULL DEFAULT 0,
+    expires_at TEXT,
+    active INTEGER NOT NULL DEFAULT 1
+  );
+
   CREATE TABLE IF NOT EXISTS digital_inventory (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     product_id INTEGER NOT NULL REFERENCES products(id),
@@ -55,6 +97,9 @@ db.exec(`
 
 const orderColumns = db.prepare('PRAGMA table_info(orders)').all().map(c => c.name);
 if (!orderColumns.includes('access_token_hash')) db.exec('ALTER TABLE orders ADD COLUMN access_token_hash TEXT');
+if (!orderColumns.includes('user_id')) db.exec('ALTER TABLE orders ADD COLUMN user_id INTEGER REFERENCES users(id)');
+if (!orderColumns.includes('coupon_code')) db.exec('ALTER TABLE orders ADD COLUMN coupon_code TEXT');
+if (!orderColumns.includes('discount_cents')) db.exec('ALTER TABLE orders ADD COLUMN discount_cents INTEGER NOT NULL DEFAULT 0');
 const seed = db.prepare('SELECT COUNT(*) AS n FROM products').get().n;
 if (!seed) {
   const insert = db.prepare('INSERT INTO products (id,name,category,price_cents,icon,description,stock) VALUES (?,?,?,?,?,?,?)');
@@ -72,6 +117,31 @@ if (!seed) {
 
 app.use(express.json({ limit: '100kb' }));
 app.use(express.static(__dirname, { dotfiles: 'deny', index: 'index.html' }));
+
+
+function readCookie(req,name){
+  const raw=req.headers.cookie||'';
+  const pair=raw.split(';').map(x=>x.trim()).find(x=>x.startsWith(name+'='));
+  return pair?decodeURIComponent(pair.slice(name.length+1)):'';
+}
+function currentUser(req){
+  const token=readCookie(req,'frost_session');
+  if(!token)return null;
+  const hash=crypto.createHash('sha256').update(token).digest('hex');
+  return db.prepare('SELECT u.id,u.email,u.display_name FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=? AND s.expires_at>?').get(hash,Date.now())||null;
+}
+function requireUser(req,res,next){
+  const user=currentUser(req);
+  if(!user)return res.status(401).json({error:'AUTH_REQUIRED'});
+  req.user=user;next();
+}
+function setSession(res,userId){
+  const token=crypto.randomBytes(32).toString('hex');
+  const hash=crypto.createHash('sha256').update(token).digest('hex');
+  const expires=Date.now()+30*24*60*60*1000;
+  db.prepare('INSERT INTO sessions(token_hash,user_id,expires_at) VALUES(?,?,?)').run(hash,userId,expires);
+  res.setHeader('Set-Cookie','frost_session='+encodeURIComponent(token)+'; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=2592000');
+}
 
 const cents = value => Math.round(Number(value) * 100);
 const money = value => (value / 100).toFixed(2);
@@ -189,12 +259,86 @@ app.get('/api/admin/stats', adminOnly, (_req, res) => {
   });
 });
 
+
+app.post('/api/auth/register',(req,res)=>{
+  const email=String(req.body?.email||'').trim().toLowerCase();
+  const password=String(req.body?.password||'');
+  const name=String(req.body?.name||'').trim().slice(0,80);
+  if(!/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(email)||email.length>200||password.length<10||password.length>200)
+    return res.status(400).json({error:'INVALID_REGISTRATION',message:'Informe e-mail válido e senha com pelo menos 10 caracteres.'});
+  const salt=crypto.randomBytes(16).toString('hex');
+  const hash=crypto.scryptSync(password,salt,64).toString('hex');
+  try{
+    const result=db.prepare('INSERT INTO users(email,password_salt,password_hash,display_name) VALUES(?,?,?,?)').run(email,salt,hash,name);
+    setSession(res,result.lastInsertRowid);
+    res.status(201).json({user:{id:result.lastInsertRowid,email,name,points:0}});
+  }catch(_e){res.status(409).json({error:'EMAIL_IN_USE'});}
+});
+app.post('/api/auth/login',(req,res)=>{
+  const email=String(req.body?.email||'').trim().toLowerCase(),password=String(req.body?.password||'');
+  const user=db.prepare('SELECT * FROM users WHERE email=?').get(email);
+  if(!user||password.length>200)return res.status(401).json({error:'INVALID_CREDENTIALS'});
+  const actual=crypto.scryptSync(password,user.password_salt,64);
+  const expected=Buffer.from(user.password_hash,'hex');
+  if(actual.length!==expected.length||!crypto.timingSafeEqual(actual,expected))return res.status(401).json({error:'INVALID_CREDENTIALS'});
+  setSession(res,user.id);
+  res.set('Cache-Control','no-store').json({user:{id:user.id,email:user.email,name:user.display_name}});
+});
+app.post('/api/auth/logout',(req,res)=>{
+  const token=readCookie(req,'frost_session');
+  if(token)db.prepare('DELETE FROM sessions WHERE token_hash=?').run(crypto.createHash('sha256').update(token).digest('hex'));
+  res.setHeader('Set-Cookie','frost_session=; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=0');
+  res.sendStatus(204);
+});
+app.get('/api/auth/me',requireUser,(req,res)=>{
+  const points=db.prepare('SELECT COALESCE(SUM(points),0) AS n FROM points_ledger WHERE user_id=?').get(req.user.id).n;
+  res.set('Cache-Control','no-store').json({user:req.user,points});
+});
+app.get('/api/account/orders',requireUser,(req,res)=>{
+  const orders=db.prepare('SELECT id,status,amount_cents,created_at,paid_at FROM orders WHERE user_id=? ORDER BY created_at DESC LIMIT 50').all(req.user.id);
+  res.set('Cache-Control','no-store').json(orders.map(o=>({...o,amount:Number(money(o.amount_cents)),amount_cents:undefined})));
+});
+app.get('/api/account/points',requireUser,(req,res)=>{
+  const rows=db.prepare('SELECT points,order_id,created_at FROM points_ledger WHERE user_id=? ORDER BY id DESC LIMIT 100').all(req.user.id);
+  const total=db.prepare('SELECT COALESCE(SUM(points),0) AS n FROM points_ledger WHERE user_id=?').get(req.user.id).n;
+  res.set('Cache-Control','no-store').json({balance:total,entries:rows});
+});
+app.post('/api/reviews',requireUser,(req,res)=>{
+  const productId=Number(req.body?.product_id),orderId=String(req.body?.order_id||''),rating=Number(req.body?.rating),comment=String(req.body?.comment||'').trim().slice(0,1000);
+  if(!Number.isSafeInteger(productId)||!Number.isInteger(rating)||rating<1||rating>5)return res.status(400).json({error:'INVALID_REVIEW'});
+  const purchase=db.prepare("SELECT 1 FROM orders o JOIN order_items i ON i.order_id=o.id WHERE o.id=? AND o.user_id=? AND o.status='paid' AND i.product_id=?").get(orderId,req.user.id,productId);
+  if(!purchase)return res.status(403).json({error:'PURCHASE_REQUIRED'});
+  try{db.prepare('INSERT INTO product_reviews(product_id,user_id,order_id,rating,comment) VALUES(?,?,?,?,?)').run(productId,req.user.id,orderId,rating,comment);res.status(201).json({ok:true});}
+  catch(_e){res.status(409).json({error:'REVIEW_ALREADY_EXISTS'});}
+});
+app.get('/api/products/:id/reviews',(req,res)=>{
+ const rows=db.prepare('SELECT r.rating,r.comment,r.created_at,u.display_name FROM product_reviews r JOIN users u ON u.id=r.user_id WHERE r.product_id=? ORDER BY r.created_at DESC LIMIT 50').all(Number(req.params.id));
+ res.json(rows);
+});
+app.post('/api/admin/coupons',adminOnly,(req,res)=>{
+ const code=String(req.body?.code||'').trim().toUpperCase(),discount=Number(req.body?.discount_percent),max=Number(req.body?.max_uses||100),expires=req.body?.expires_at?String(req.body.expires_at):null;
+ if(!/^[A-Z0-9_-]{3,24}$/.test(code)||!Number.isInteger(discount)||discount<1||discount>80||!Number.isInteger(max)||max<1||max>100000)return res.status(400).json({error:'INVALID_COUPON'});
+ try{db.prepare('INSERT INTO coupons(code,discount_percent,max_uses,expires_at) VALUES(?,?,?,?)').run(code,discount,max,expires);res.status(201).json({ok:true});}
+ catch(_e){res.status(409).json({error:'COUPON_EXISTS'});}
+});
+app.get('/api/admin/coupons',adminOnly,(_req,res)=>res.json(db.prepare('SELECT * FROM coupons ORDER BY code').all()));
+app.patch('/api/admin/coupons/:code',adminOnly,(req,res)=>{
+ const active=req.body?.active?1:0;const result=db.prepare('UPDATE coupons SET active=? WHERE code=?').run(active,String(req.params.code).toUpperCase());res.sendStatus(result.changes?204:404);
+});
+app.get('/api/admin/orders',adminOnly,(req,res)=>{
+ const status=String(req.query.status||'');
+ const rows=status?db.prepare('SELECT id,status,amount_cents,payer_email,created_at,paid_at FROM orders WHERE status=? ORDER BY created_at DESC LIMIT 100').all(status):db.prepare('SELECT id,status,amount_cents,payer_email,created_at,paid_at FROM orders ORDER BY created_at DESC LIMIT 100').all();
+ res.set('Cache-Control','no-store').json(rows.map(o=>({...o,amount:Number(money(o.amount_cents)),amount_cents:undefined})));
+});
+
 // Cria pedido usando somente IDs e quantidades; preço e estoque vêm do SQLite.
 app.post('/api/orders', (req, res) => {
   if (!process.env.MP_ACCESS_TOKEN || !process.env.MP_WEBHOOK_SECRET || !process.env.MP_WEBHOOK_URL) {
     return res.status(503).json({ error: 'CHECKOUT_NOT_CONFIGURED', message: 'Checkout bloqueado até configurar o ambiente de pagamento.' });
   }
   const { items, email } = req.body || {};
+  const buyer = currentUser(req);
+  const couponCode = String(req.body?.coupon_code||'').trim().toUpperCase();
   if (!Array.isArray(items) || items.length < 1 || items.length > 20 ||
       typeof email !== 'string' || email.length > 200 ||
       !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
@@ -224,7 +368,15 @@ app.post('/api/orders', (req, res) => {
         lines.push({ product, qty, digital });
       }
       if (total < 1 || total > 1000000) throw new Error('INVALID_TOTAL');
-      db.prepare('INSERT INTO orders(id,amount_cents,payer_email,access_token_hash) VALUES(?,?,?,?)').run(orderId,total,email.trim().toLowerCase(),accessHash);
+      let discount=0;
+      if(couponCode){
+        const coupon=db.prepare("SELECT * FROM coupons WHERE code=? AND active=1 AND used_count<max_uses AND (expires_at IS NULL OR expires_at>=date('now'))").get(couponCode);
+        if(!coupon)throw new Error('INVALID_COUPON');
+        discount=Math.floor(total*coupon.discount_percent/100);
+        db.prepare('UPDATE coupons SET used_count=used_count+1 WHERE code=?').run(couponCode);
+      }
+      total-=discount;
+      db.prepare('INSERT INTO orders(id,amount_cents,payer_email,access_token_hash,user_id,coupon_code,discount_cents) VALUES(?,?,?,?,?,?,?)').run(orderId,total,email.trim().toLowerCase(),accessHash,buyer?.id||null,couponCode||null,discount);
       for (const { product, qty, digital } of lines) {
         const changed = db.prepare('UPDATE products SET stock=stock-? WHERE id=? AND stock>=?').run(qty, product.id, qty);
         if (changed.changes !== 1) throw new Error('OUT_OF_STOCK');
@@ -238,7 +390,7 @@ app.post('/api/orders', (req, res) => {
     const total = create();
     res.status(201).json({ order_id: orderId, access_token: accessToken, amount: Number(money(total)), currency: 'BRL', status: 'pending' });
   } catch (err) {
-    res.status(['OUT_OF_STOCK','DIGITAL_STOCK_UNAVAILABLE'].includes(err.message) ? 409 : 400).json({ error: err.message === 'OUT_OF_STOCK' ? 'OUT_OF_STOCK' : err.message === 'DIGITAL_STOCK_UNAVAILABLE' ? 'DIGITAL_STOCK_UNAVAILABLE' : 'ORDER_REJECTED' });
+    res.status(['OUT_OF_STOCK','DIGITAL_STOCK_UNAVAILABLE','INVALID_COUPON'].includes(err.message) ? 409 : 400).json({ error: err.message === 'OUT_OF_STOCK' ? 'OUT_OF_STOCK' : err.message === 'DIGITAL_STOCK_UNAVAILABLE' ? 'DIGITAL_STOCK_UNAVAILABLE' : err.message === 'INVALID_COUPON' ? 'INVALID_COUPON' : 'ORDER_REJECTED' });
   }
 });
 
@@ -337,7 +489,17 @@ app.post('/api/mercadopago/webhook', async (req, res) => {
         Math.round(Number(payment.transaction_amount) * 100) !== order.amount_cents ||
         payment.currency_id !== 'BRL') return res.sendStatus(200);
     if (payment.status === 'approved' && order.status === 'pending') {
-      const approve=db.transaction(()=>{db.prepare("UPDATE orders SET status='paid',paid_at=CURRENT_TIMESTAMP WHERE id=? AND status='pending'").run(order.id);db.prepare("UPDATE digital_inventory SET status='delivered' WHERE order_id=? AND status='reserved'").run(order.id)});approve();
+      const approve=db.transaction(()=>{
+        const changed=db.prepare("UPDATE orders SET status='paid',paid_at=CURRENT_TIMESTAMP WHERE id=? AND status='pending'").run(order.id);
+        if(changed.changes){
+          db.prepare("UPDATE digital_inventory SET status='delivered' WHERE order_id=? AND status='reserved'").run(order.id);
+          const buyer=db.prepare('SELECT user_id,amount_cents FROM orders WHERE id=?').get(order.id);
+          if(buyer.user_id){
+            const points=Math.floor(buyer.amount_cents/100);
+            if(points>0)db.prepare('INSERT OR IGNORE INTO points_ledger(user_id,order_id,points) VALUES(?,?,?)').run(buyer.user_id,order.id,points);
+          }
+        }
+      });approve();
     } else if (['rejected','cancelled'].includes(payment.status) && order.status === 'pending') {
       const release = db.transaction(() => {
         db.prepare("UPDATE orders SET status='rejected' WHERE id=? AND status='pending'").run(order.id);
