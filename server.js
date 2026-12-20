@@ -132,6 +132,9 @@ if (!seed) {
   tx(rows);
 }
 
+// Estoque público é sempre derivado do inventário digital realmente disponível.
+db.prepare("UPDATE products SET stock=(SELECT COUNT(*) FROM digital_inventory WHERE product_id=products.id AND status='available')").run();
+
 app.disable('x-powered-by');
 // Render termina TLS no proxy; confiar somente no primeiro salto para obter IP e HTTPS reais.
 app.set('trust proxy', 1);
@@ -279,7 +282,7 @@ app.post('/api/admin/products', adminOnly, (req, res) => {
   const priceCents = cents(price);
   if (typeof name !== 'string' || !name.trim() || name.length > 120 ||
       !['Steam','Roblox'].includes(cat) || !Number.isInteger(priceCents) ||
-      priceCents < 500 || priceCents > 10000 || !Number.isInteger(stock) || stock < 0 ||
+      priceCents < 500 || priceCents > 10000 || stock !== 0 ||
       typeof icon !== 'string' || typeof desc !== 'string') {
     return res.status(400).json({ error: 'INVALID_PRODUCT' });
   }
@@ -302,8 +305,7 @@ app.patch('/api/admin/products/:id', adminOnly, (req, res) => {
   if (!name || name.length > 120 || !['Steam','Roblox'].includes(cat) ||
       !Number.isInteger(price) || price < 500 || price > 10000 ||
       !Number.isInteger(stock) || stock < 0) return res.status(400).json({ error: 'INVALID_PRODUCT' });
-  const digitalCount=db.prepare('SELECT COUNT(*) AS n FROM digital_inventory WHERE product_id=?').get(id).n;
-  if(req.body.stock!==undefined&&digitalCount>0)return res.status(409).json({error:'STOCK_MANAGED_BY_DIGITAL_ITEMS',message:'O estoque é calculado pelos códigos disponíveis. Gerencie os códigos para alterar o estoque.'});
+  if(req.body.stock!==undefined)return res.status(409).json({error:'STOCK_MANAGED_BY_DIGITAL_ITEMS',message:'O estoque é calculado automaticamente pelos códigos digitais disponíveis.'});
   db.prepare('UPDATE products SET name=?,category=?,price_cents=?,stock=?,icon=?,description=? WHERE id=?')
     .run(name,cat,price,stock,icon.slice(0,12),desc.slice(0,2000),id);
   auditAdmin(req,'product.update','product',id,{category:cat,price_cents:price,stock_changed:req.body.stock!==undefined});
@@ -410,7 +412,7 @@ app.get('/api/admin/inventory',adminOnly,(_req,res)=>{
 });
 app.get('/api/admin/reports',adminOnly,(req,res)=>{
   const from=String(req.query.from||'').slice(0,10),to=String(req.query.to||'').slice(0,10);
-  const validDate=v=>/^\\d{4}-\\d{2}-\\d{2}$/.test(v)&&!Number.isNaN(Date.parse(v+'T00:00:00Z'));
+  const validDate=v=>/^\d{4}-\d{2}-\d{2}$/.test(v)&&!Number.isNaN(Date.parse(v+'T00:00:00Z'));
   if((from&&!validDate(from))||(to&&!validDate(to))||(from&&to&&from>to))return res.status(400).json({error:'INVALID_DATE_RANGE'});
   const clauses=["o.status='paid'"],args=[];
   if(from){clauses.push("date(o.paid_at)>=date(?)");args.push(from)}
