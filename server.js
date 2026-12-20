@@ -208,7 +208,10 @@ app.get('/api/admin/devices',adminOnly,(req,res)=>{
 function paymentConfiguration() {
   const token = String(process.env.ABACATEPAY_API_KEY || '');
   const secret = String(process.env.ABACATEPAY_WEBHOOK_SECRET || '');
-  const webhookUrl = String(process.env.ABACATEPAY_WEBHOOK_URL || '');
+  const webhookUrl = String(
+    process.env.ABACATEPAY_WEBHOOK_URL ||
+    'https://frosty-store-2.onrender.com/api/abacatepay/webhook'
+  ).trim();
   // A AbacatePay determina o ambiente pelo prefixo da chave; abc_dev_ é sempre Sandbox.
   // Não dependa de uma segunda variável que possa ficar ausente ou divergente no Render.
   const sandboxMode = token.startsWith('abc_dev_');
