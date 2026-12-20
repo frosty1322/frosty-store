@@ -216,7 +216,7 @@ app.get('/api/health', (_req, res) => {
     ok: true,
     service: 'FROST STORE backend',
     database: 'postgresql',
-    database_storage: dbPath.startsWith('/var/data/') ? 'render_persistent_disk_path_expected' : 'local_or_ephemeral_path',
+    database_storage: 'neon_managed_postgresql',
     admin_token_configured: Boolean(process.env.FROST_ADMIN_TOKEN && process.env.FROST_ADMIN_TOKEN.length >= 32),
     admin_email_configured: Boolean(ADMIN_ALLOWED_EMAIL),
     catalog: 'server_managed',
@@ -505,7 +505,7 @@ app.get('/api/admin/coupons',adminOnly,(_req,res)=>res.json(db.prepare('SELECT *
 app.patch('/api/admin/coupons/:code',adminOnly,(req,res)=>{
  const active=req.body?.active?1:0,code=String(req.params.code).toUpperCase();const result=db.prepare('UPDATE coupons SET active=? WHERE code=?').run(active,code);if(result.changes)auditAdmin(req,'coupon.toggle','coupon',code,{active:Boolean(active)});res.sendStatus(result.changes?204:404);
 });
-// Cria pedido usando somente IDs e quantidades; preço e estoque vêm do SQLite.
+// Cria pedido usando somente IDs e quantidades; preço e estoque vêm do PostgreSQL.
 app.post('/api/orders', rateLimit('create-order',15,15*60*1000), (req, res) => {
   if (!paymentConfiguration().ready) {
     return res.status(503).json({ error: 'CHECKOUT_NOT_CONFIGURED', message: 'Checkout bloqueado até configurar o ambiente de pagamento.' });
