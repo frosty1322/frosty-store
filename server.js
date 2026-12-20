@@ -404,7 +404,7 @@ app.post('/api/orders', (req, res) => {
         const earned=db.prepare('SELECT COALESCE(SUM(points),0) AS n FROM points_ledger WHERE user_id=?').get(buyer.id).n;
         const spent=db.prepare("SELECT COALESCE(SUM(points),0) AS n FROM point_redemptions WHERE user_id=? AND status IN ('reserved','used')").get(buyer.id).n;
         const available=earned-spent;
-        const maxByTotal=Math.floor(total/100)*1000;
+        const maxByTotal=Math.floor(Math.max(0,total-1)/100)*1000;
         redeemedPoints=Math.min(requested,available,maxByTotal);
         if(redeemedPoints!==requested)throw new Error('INSUFFICIENT_POINTS');
         discount+=Math.floor(redeemedPoints/1000)*100;
