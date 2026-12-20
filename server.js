@@ -110,6 +110,22 @@ db.exec(`
     details_json TEXT NOT NULL DEFAULT '{}', ip_hash TEXT,
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
   );
+  CREATE TABLE IF NOT EXISTS admin_devices (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    device_hash TEXT NOT NULL UNIQUE,
+    email TEXT NOT NULL COLLATE NOCASE,
+    label TEXT NOT NULL DEFAULT 'Dispositivo',
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    last_used_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+  );
+  CREATE TABLE IF NOT EXISTS admin_device_requests (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    device_hash TEXT NOT NULL UNIQUE,
+    email TEXT NOT NULL COLLATE NOCASE,
+    label TEXT NOT NULL DEFAULT 'Dispositivo',
+    requested_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    expires_at INTEGER NOT NULL
+  );
   CREATE INDEX IF NOT EXISTS idx_admin_audit_created ON admin_audit_log(created_at);
   CREATE TABLE IF NOT EXISTS processed_payment_events (
     event_id TEXT PRIMARY KEY,
@@ -218,30 +234,98 @@ function auditAdmin(req, action, entityType, entityId = null, details = {}) {
   db.prepare('INSERT INTO admin_audit_log(action,entity_type,entity_id,details_json,ip_hash) VALUES(?,?,?,?,?)')
     .run(String(action).slice(0,80),String(entityType).slice(0,80),entityId==null?null:String(entityId).slice(0,120),JSON.stringify(details).slice(0,2000),ipHash);
 }
+const ADMIN_ALLOWED_EMAIL = String(process.env.ADMIN_ALLOWED_EMAIL || 'ajpsg98@gmail.com').trim().toLowerCase();
+function setAdminDeviceCookie(req,res,token){
+  const secure=req.secure ? '; Secure' : '';
+  res.setHeader('Set-Cookie','frost_admin_device='+encodeURIComponent(token)+'; HttpOnly'+secure+'; SameSite=Strict; Path=/; Max-Age=31536000');
+}
+function adminDeviceHash(req){
+  const token=readCookie(req,'frost_admin_device');
+  return token ? crypto.createHash('sha256').update(token).digest('hex') : '';
+}
+function adminDeviceLabel(req){
+  return String(req.get('user-agent')||'Navegador desconhecido').replace(/[<>]/g,'').slice(0,180);
+}
 app.post('/api/admin/login',rateLimit('admin-login',5,15*60*1000),(req,res)=>{
   res.set('Cache-Control','no-store');
+  const user=currentUser(req);
+  if(!user)return res.status(401).json({error:'AUTH_REQUIRED',message:'Entre primeiro na conta autorizada da FROST STORE.'});
+  if(String(user.email).toLowerCase()!==ADMIN_ALLOWED_EMAIL)return res.status(403).json({error:'EMAIL_NOT_ALLOWED',message:'Este e-mail não tem autorização para o painel.'});
   const secret=process.env.FROST_ADMIN_TOKEN;
-  if(!secret || secret.length < 32)return res.status(503).json({error:'ADMIN_TOKEN_TOO_WEAK',message:'Configure um token administrativo aleatório com pelo menos 32 caracteres.'});
+  if(!secret || secret.length < 32)return res.status(503).json({error:'ADMIN_TOKEN_TOO_WEAK',message:'Configure um token administrativo aleatório com pelo menos 32 caracteres no Render.'});
   const supplied=String(req.body?.password||'');
   const a=Buffer.from(supplied),b=Buffer.from(secret);
   if(a.length!==b.length||!crypto.timingSafeEqual(a,b))return res.sendStatus(401);
-  res.json({ok:true});
+  const deviceHash=adminDeviceHash(req);
+  const trusted=deviceHash ? db.prepare('SELECT id FROM admin_devices WHERE device_hash=? AND email=?').get(deviceHash,ADMIN_ALLOWED_EMAIL) : null;
+  if(trusted){
+    db.prepare('UPDATE admin_devices SET last_used_at=CURRENT_TIMESTAMP WHERE id=?').run(trusted.id);
+    return res.json({ok:true});
+  }
+  const initialized=db.prepare("SELECT name FROM app_migrations WHERE name='admin_device_setup_v1'").get();
+  const deviceToken=crypto.randomBytes(32).toString('hex');
+  const newHash=crypto.createHash('sha256').update(deviceToken).digest('hex');
+  const label=adminDeviceLabel(req);
+  if(!initialized){
+    db.prepare('INSERT INTO admin_devices(device_hash,email,label) VALUES(?,?,?)').run(newHash,ADMIN_ALLOWED_EMAIL,label);
+    db.prepare("INSERT INTO app_migrations(name) VALUES('admin_device_setup_v1')").run();
+    setAdminDeviceCookie(req,res,deviceToken);
+    auditAdmin(req,'admin.device.bootstrap','device',null,{label});
+    return res.json({ok:true,firstDevice:true});
+  }
+  db.prepare('DELETE FROM admin_device_requests WHERE expires_at<=?').run(Date.now());
+  db.prepare('INSERT INTO admin_device_requests(device_hash,email,label,expires_at) VALUES(?,?,?,?) ON CONFLICT(device_hash) DO UPDATE SET requested_at=CURRENT_TIMESTAMP,expires_at=excluded.expires_at,label=excluded.label')
+    .run(newHash,ADMIN_ALLOWED_EMAIL,label,Date.now()+30*60*1000);
+  setAdminDeviceCookie(req,res,deviceToken);
+  res.status(202).json({error:'DEVICE_PENDING',message:'Este dispositivo precisa ser aprovado pelo dispositivo administrativo já autorizado.'});
 });
 
 const adminApiLimiter = rateLimit('admin-api',300,15*60*1000);
 const adminOnly = (req, res, next) => {
   adminApiLimiter(req, res, () => {
     res.set('Cache-Control','no-store');
-    const secret = process.env.FROST_ADMIN_TOKEN;
-    if (!secret || secret.length < 32) return res.status(503).json({ error: 'ADMIN_TOKEN_TOO_WEAK', message: 'Configure um token administrativo aleatório com pelo menos 32 caracteres.' });
-    const supplied = req.get('authorization') || '';
-    const expected = 'Bearer ' + secret;
-    const a = Buffer.from(supplied);
-    const b = Buffer.from(expected);
-    if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return res.sendStatus(401);
+    const user=currentUser(req);
+    if(!user)return res.status(401).json({error:'AUTH_REQUIRED',message:'Faça login na conta administrativa.'});
+    if(String(user.email).toLowerCase()!==ADMIN_ALLOWED_EMAIL)return res.status(403).json({error:'EMAIL_NOT_ALLOWED'});
+    const deviceHash=adminDeviceHash(req);
+    const device=deviceHash ? db.prepare('SELECT id FROM admin_devices WHERE device_hash=? AND email=?').get(deviceHash,ADMIN_ALLOWED_EMAIL) : null;
+    if(!device)return res.status(403).json({error:'DEVICE_NOT_APPROVED',message:'Este dispositivo ainda não foi aprovado.'});
+    db.prepare('UPDATE admin_devices SET last_used_at=CURRENT_TIMESTAMP WHERE id=?').run(device.id);
+    const secret=process.env.FROST_ADMIN_TOKEN;
+    if(!secret||secret.length<32)return res.status(503).json({error:'ADMIN_TOKEN_TOO_WEAK',message:'Configure um token administrativo aleatório com pelo menos 32 caracteres no Render.'});
+    const supplied=req.get('authorization')||'';
+    const expected='Bearer '+secret;
+    const a=Buffer.from(supplied),b=Buffer.from(expected);
+    if(a.length!==b.length||!crypto.timingSafeEqual(a,b))return res.sendStatus(401);
+    req.adminUser=user;
     next();
   });
 };
+app.get('/api/admin/device-requests',adminOnly,(req,res)=>{
+  db.prepare('DELETE FROM admin_device_requests WHERE expires_at<=?').run(Date.now());
+  res.set('Cache-Control','no-store').json(db.prepare('SELECT id,label,requested_at FROM admin_device_requests WHERE email=? ORDER BY requested_at DESC').all(ADMIN_ALLOWED_EMAIL));
+});
+app.post('/api/admin/device-requests/:id/approve',adminOnly,(req,res)=>{
+  const id=Number(req.params.id);
+  const request=db.prepare('SELECT * FROM admin_device_requests WHERE id=? AND email=? AND expires_at>?').get(id,ADMIN_ALLOWED_EMAIL,Date.now());
+  if(!request)return res.sendStatus(404);
+  db.prepare('INSERT OR IGNORE INTO admin_devices(device_hash,email,label) VALUES(?,?,?)').run(request.device_hash,request.email,request.label);
+  db.prepare('DELETE FROM admin_device_requests WHERE id=?').run(id);
+  auditAdmin(req,'admin.device.approve','device',id,{label:request.label});
+  res.json({ok:true});
+});
+app.delete('/api/admin/device-requests/:id',adminOnly,(req,res)=>{
+  const id=Number(req.params.id);
+  const result=db.prepare('DELETE FROM admin_device_requests WHERE id=? AND email=?').run(id,ADMIN_ALLOWED_EMAIL);
+  if(!result.changes)return res.sendStatus(404);
+  auditAdmin(req,'admin.device.deny','device-request',id);
+  res.sendStatus(204);
+});
+app.get('/api/admin/devices',adminOnly,(req,res)=>{
+  const current=adminDeviceHash(req);
+  const rows=db.prepare('SELECT id,label,created_at,last_used_at,device_hash FROM admin_devices WHERE email=? ORDER BY created_at').all(ADMIN_ALLOWED_EMAIL);
+  res.set('Cache-Control','no-store').json(rows.map(d=>({id:d.id,label:d.label,created_at:d.created_at,last_used_at:d.last_used_at,current:d.device_hash===current})));
+});
 
 function paymentConfiguration() {
   const token = String(process.env.ABACATEPAY_API_KEY || '');
