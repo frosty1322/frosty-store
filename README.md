@@ -1,6 +1,6 @@
 # FROST STORE
 
-Loja gamer em desenvolvimento. O backend usa Node.js, Express e SQLite para catálogo, estoque, pedidos e itens digitais. O checkout real permanece bloqueado até configurar credenciais privadas e concluir testes no ambiente de teste do Mercado Pago.
+Loja gamer em desenvolvimento. O backend usa Node.js, Express e SQLite para catálogo, estoque, pedidos e itens digitais. O checkout permanece restrito ao Sandbox do Mercado Pago até concluir testes e revisão por um responsável adulto.
 
 ## Executar
 
@@ -45,9 +45,10 @@ Loja gamer em desenvolvimento. O backend usa Node.js, Express e SQLite para cat�
 ## Variáveis privadas
 
 - `FROST_ADMIN_TOKEN`: senha/token forte do painel.
-- `MP_ACCESS_TOKEN`: Access Token do Mercado Pago.
+- `MP_ACCESS_TOKEN`: Access Token de teste do Mercado Pago (deve começar com `TEST-`).
 - `MP_WEBHOOK_SECRET`: segredo de assinatura dos Webhooks.
-- `MP_WEBHOOK_URL`: URL pública HTTPS do webhook.
+- `MP_WEBHOOK_URL`: URL pública HTTPS do webhook, exatamente `/api/mercadopago/webhook`.
+- `MP_ENVIRONMENT`: deve ser `sandbox`; o backend bloqueia tokens de produção e pagamentos reais nesta etapa.
 - `DB_PATH`: caminho persistente do arquivo SQLite.
 
 A conta de vendedor e credenciais de produção devem ser configuradas por um responsável adulto no painel de variáveis privadas da hospedagem. Nunca cole credenciais em conversas, HTML, commits ou repositórios.
@@ -60,6 +61,10 @@ A conta de vendedor e credenciais de produção devem ser configuradas por um re
 - Não existe carteira de dinheiro real. O saldo em reais continua desativado; Frost Points são recompensa promocional e não equivalem a dinheiro. O resgate de pontos reduz o valor do pedido no checkout.
 - Backup automático externo ainda precisa ser configurado no provedor/armazenamento privado.
 - O código de pagamento ainda precisa de revisão de conformidade com a documentação atual do Mercado Pago e teste Sandbox completo.
+
+## Configuração de Sandbox
+
+No Render, configure `MP_ENVIRONMENT=sandbox`, um Access Token de teste que comece com `TEST-`, o segredo do Webhook e `MP_WEBHOOK_URL=https://frosty-store-7ij7.onrender.com/api/mercadopago/webhook`. O endpoint `/api/health` mostra apenas indicadores booleanos, sem revelar credenciais. O backend recusa configuração incompleta, token que não seja de teste e notificações marcadas como pagamento real.
 
 ## Antes de produção
 
