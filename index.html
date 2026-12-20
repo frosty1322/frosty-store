@@ -120,43 +120,68 @@ async function loadServerCatalog(){
     if(!response.ok)throw new Error('HTTP '+response.status);
     const payload=await response.json();
     if(!Array.isArray(payload))throw new Error('Resposta inválida do catálogo.');
-    // PostgreSQL BIGINT chega pelo driver como texto; a interface usa IDs numéricos.
     products=payload.map(item=>({...item,id:Number(item.id),stock:Number(item.stock)||0,price:Number(item.price),base_price:Number(item.base_price??item.price),featured:item.featured===true||Number(item.featured)===1}));
-    if(products.some(item=>!Number.isSafeInteger(item.id)||item.id<1))throw new Error('O catálogo retornou um ID inválido.');
+    if(products.some(item=>!Number.isSafeInteger(item.id)||item.id<1||!Number.isFinite(item.price)||item.price<0))throw new Error('O catálogo retornou dados inválidos.');
     catalogLoaded=true;
     renderProducts();
     updateCart();
   }catch(error){
-    products=[];
+    // Não apaga o carrinho salvo quando o catálogo estiver temporariamente indisponível.
     catalogLoaded=false;
-    if(target)target.innerHTML='<div class="empty">Não foi possível carregar o catálogo do servidor. Verifique se o backend está ativo.</div>';
+    if(target)target.innerHTML='<div class="empty">Não foi possível carregar o catálogo do servidor. Seu carrinho foi preservado; tente atualizar a página.</div>';
     updateCart();
   }
 }
-let cart=(()=>{try{return JSON.parse(localStorage.getItem('frost_cart')||'[]')}catch(e){return []}})();
+let cart=(()=>{try{const value=JSON.parse(localStorage.getItem('frost_cart')||'[]');return Array.isArray(value)?value:[]}catch(e){return []}})();
 let favorites=(()=>{try{return JSON.parse(localStorage.getItem('frost_favorites')||'[]')}catch(e){return []}})();
-const money=n=>n.toLocaleString("pt-BR",{style:"currency",currency:"BRL"});
-function renderProducts(){
- let q=document.getElementById('search').value.toLowerCase(),c=document.getElementById('category').value,p=document.getElementById('price').value,sort=document.getElementById('sort')?.value||'recommended';
- let list=products.filter(x=>(x.name.toLowerCase().includes(q)||x.cat.toLowerCase().includes(q))&&(c==='all'||x.cat===c)&&(p==='all'||p==='under25'&&x.price<=25||p==='25to50'&&x.price>25&&x.price<=50||p==='over50'&&x.price>50));
- if(sort==='low')list.sort((a,b)=>a.price-b.price);if(sort==='high')list.sort((a,b)=>b.price-a.price);if(sort==='name')list.sort((a,b)=>a.name.localeCompare(b.name,'pt-BR'));
- document.getElementById('products').innerHTML=list.length?list.map(x=>`<article class="product"><div class="thumb">${x.image_data?`<img loading="lazy" src="${x.image_data}" alt="${escapeReviewText(x.name)}" style="width:100%;height:100%;object-fit:cover">`:escapeReviewText(x.icon)}</div><div class="pbody"><span class="tag">${escapeReviewText(x.cat)}${x.featured?' · DESTAQUE':''}</span><h3>${escapeReviewText(x.name)}</h3><div class="price">${x.offer_price_cents?`<s class="muted">${money(x.base_price)}</s> <b>${money(x.price)}</b>`:money(x.price)}</div>${x.offer_expires_at?`<small class="muted">Oferta até ${new Date(x.offer_expires_at).toLocaleString('pt-BR')}</small>`:''}<div class="stock">${x.stock>0?'● Disponível':'Indisponível'} · ${x.stock} em estoque</div><div class="pfoot"><button class="btn small" onclick="detail(${x.id})">Detalhes</button><button class="btn small" aria-label="${favorites.includes(x.id)?'Remover dos':'Adicionar aos'} favoritos" onclick="toggleFavorite(${x.id})">${favorites.includes(x.id)?'♥':'♡'}</button><button class="btn primary small" ${x.stock<1?'disabled':''} onclick="addCart(${x.id})">Adicionar</button></div></div></article>`).join(''):'<div class="empty">Nenhum produto encontrado. Tente outro filtro.</div>';
- const featured=products.filter(x=>x.featured||x.offer_price_cents);
- const featuredHost=document.getElementById('featuredProducts');
- if(featuredHost)featuredHost.innerHTML=featured.length?featured.map(x=>`<article class="product"><div class="thumb">${x.image_data?`<img loading="lazy" src="${x.image_data}" alt="${escapeReviewText(x.name)}" style="width:100%;height:100%;object-fit:cover">`:escapeReviewText(x.icon)}</div><div class="pbody"><span class="tag">${x.offer_price_cents?'OFERTA':'DESTAQUE'} · ${escapeReviewText(x.cat)}</span><h3>${escapeReviewText(x.name)}</h3><div class="price">${x.offer_price_cents?`<s class="muted">${money(x.base_price)}</s> <b>${money(x.price)}</b>`:money(x.price)}</div><button class="btn small" onclick="detail(${x.id})">Ver produto</button></div></article>`).join(''):'<div class="empty">Nenhum produto em destaque ou oferta ativa no momento.</div>';
-
+const money=n=>Number(n||0).toLocaleString("pt-BR",{style:"currency",currency:"BRL"});
+function saveCart(){
+ try{localStorage.setItem('frost_cart',JSON.stringify(cart));return true}
+ catch(e){console.error('Não foi possível salvar o carrinho:',e);return false}
 }
-function saveCart(){localStorage.setItem('frost_cart',JSON.stringify(cart))}
 function toggleFavorite(id){favorites=favorites.includes(id)?favorites.filter(x=>x!==id):[...favorites,id];localStorage.setItem('frost_favorites',JSON.stringify(favorites));renderProducts();if(document.querySelector('[data-profile="favorites"]')?.classList.contains('active'))showProfileSection('favorites',document.querySelector('[data-profile="favorites"]'))}
 
-function addCart(id){let p=products.find(x=>x.id===id);if(!p||p.stock<1)return;let line=cart.find(x=>x.id===id);if(line){if(line.qty>=p.stock){alert('Quantidade máxima disponível em estoque.');return}line.qty++}else cart.push({id,qty:1});saveCart();updateCart()}
-function updateCart(){
- cart=cart.map(item=>({...item,id:Number(item.id),qty:Number(item.qty)})).filter(item=>Number.isSafeInteger(item.id)&&Number.isSafeInteger(item.qty)&&item.qty>0&&products.some(p=>p.id===item.id));saveCart();
- document.getElementById('cartCount').textContent=cart.reduce((a,x)=>a+x.qty,0);
- document.getElementById('cartItems').innerHTML=cart.length?cart.map(x=>{let p=products.find(y=>y.id===x.id);return `<div class="cartline"><span>${escapeReviewText(p.name)}<br><small class="muted">${money(p.price)} × ${x.qty}</small></span><span><b>${money(p.price*x.qty)}</b><br><button class="btn small" onclick="removeCart(${p.id})">Remover</button></span></div>`}).join(''):'<p class="muted">Seu carrinho está vazio.</p>';
- document.getElementById('cartTotal').textContent=money(cart.reduce((a,x)=>a+products.find(p=>p.id===x.id).price*x.qty,0));
+function addCart(id){
+ id=Number(id);
+ if(!catalogLoaded){alert('O catálogo ainda não carregou. Atualize a página e tente novamente.');return}
+ const p=products.find(x=>x.id===id);
+ if(!p||p.stock<1){alert('Este produto está sem estoque.');return}
+ const line=cart.find(x=>Number(x.id)===id);
+ if(line){if(line.qty>=Math.min(10,p.stock)){alert('Quantidade máxima disponível em estoque.');return}line.qty++}
+ else cart.push({id,qty:1});
+ saveCart();updateCart();
 }
-function removeCart(id){cart=cart.filter(x=>x.id!==id);saveCart();updateCart()}
+function updateCart(){
+ cart=cart.map(item=>({id:Number(item.id),qty:Number(item.qty)}))
+   .filter(item=>Number.isSafeInteger(item.id)&&item.id>0&&Number.isSafeInteger(item.qty)&&item.qty>0&&item.qty<=10);
+ saveCart();
+ const count=cart.reduce((sum,item)=>sum+item.qty,0);
+ const countNode=document.getElementById('cartCount');
+ if(countNode)countNode.textContent=count;
+ const rows=cart.map(item=>{
+   const p=products.find(product=>product.id===item.id);
+   if(!p)return `<div class="cartline"><span>Produto indisponível<br><small class="muted">O catálogo ainda não confirmou este item.</small></span><button class="btn small" onclick="removeCart(${item.id})">Remover</button></div>`;
+   const qty=Math.min(item.qty,Math.max(1,Number(p.stock)||1));
+   if(qty!==item.qty)item.qty=qty;
+   return `<div class="cartline"><span>${escapeReviewText(p.name)}<br><small class="muted">${money(p.price)} × ${item.qty}</small></span><span><b>${money(p.price*item.qty)}</b><br><button class="btn small" onclick="changeCartQty(${p.id},-1)" ${item.qty<=1?'disabled':''}>−</button> <button class="btn small" onclick="changeCartQty(${p.id},1)" ${item.qty>=p.stock||item.qty>=10?'disabled':''}>+</button> <button class="btn small" onclick="removeCart(${p.id})">Remover</button></span></div>`;
+ }).join('');
+ const itemsNode=document.getElementById('cartItems');
+ if(itemsNode)itemsNode.innerHTML=rows||'<p class="muted">Seu carrinho está vazio.</p>';
+ const total=cart.reduce((sum,item)=>{const p=products.find(product=>product.id===item.id);return sum+(p?Number(p.price)*item.qty:0)},0);
+ const totalNode=document.getElementById('cartTotal');
+ if(totalNode)totalNode.textContent=money(total);
+ saveCart();
+}
+function changeCartQty(id,delta){
+ const line=cart.find(item=>Number(item.id)===Number(id));
+ const product=products.find(item=>item.id===Number(id));
+ if(!line||!product)return;
+ const next=line.qty+Number(delta);
+ if(next<1){removeCart(id);return}
+ if(next>Math.min(10,product.stock)){alert('Quantidade máxima disponível em estoque.');return}
+ line.qty=next;saveCart();updateCart();
+}
+function removeCart(id){cart=cart.filter(x=>Number(x.id)!==Number(id));saveCart();updateCart()}
 function openCart(){updateCart();show('cartModal')}function openLogin(){show('loginModal')}
 let signedInUser=null;
 async function accountAuth(mode){
