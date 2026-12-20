@@ -425,7 +425,7 @@ async function generateSandboxPixTest(){
   if(!/^data:image\/(?:png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(imageSource)||!pix.qr_code){
    throw new Error('A resposta da AbacatePay não trouxe uma imagem e um código Pix válidos.');
   }
-  host.innerHTML='<div class="feature" style="margin-top:10px"><b>QR Pix de teste · R$ 1,00</b><img alt="QR Code Pix de teste" src="'+imageSource+'" style="display:block;width:min(260px,100%);margin:14px auto;background:#fff;padding:10px;border-radius:12px"><label for="adminPixTestCode">Pix copia e cola</label><textarea id="adminPixTestCode" class="field" readonly rows="4" style="width:100%;margin-top:6px">'+escapeReviewText(pix.qr_code)+'</textarea><button class="btn small" style="margin-top:8px" onclick="copySandboxPixCode()">Copiar código Pix</button><p class="muted">Cobrança Sandbox criada. ID: '+escapeReviewText(pix.payment_id)+'</p></div>';
+  host.innerHTML='<div class="feature" style="margin-top:10px"><b>QR Pix de teste · R$ 1,23</b><img alt="QR Code Pix de teste" src="'+imageSource+'" style="display:block;width:min(260px,100%);margin:14px auto;background:#fff;padding:10px;border-radius:12px"><label for="adminPixTestCode">Pix copia e cola</label><textarea id="adminPixTestCode" class="field" readonly rows="4" style="width:100%;margin-top:6px">'+escapeReviewText(pix.qr_code)+'</textarea><button class="btn small" style="margin-top:8px" onclick="copySandboxPixCode()">Copiar código Pix</button><p class="muted">Cobrança Sandbox criada. ID: '+escapeReviewText(pix.payment_id)+'</p></div>';
   status.textContent='QR de teste gerado. Esta cobrança não é um pedido da loja e não libera nenhum produto.';
  }catch(e){
   status.textContent='Não foi possível gerar o QR de teste: '+e.message;
