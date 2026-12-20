@@ -62,6 +62,12 @@ body{background:radial-gradient(ellipse at 50% -22%,#172a25 0,transparent 48%),#
 @media(max-width:600px){.grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}.thumb{height:112px}.pbody{padding:10px}.pbody h3{font-size:13px;min-height:38px}.pfoot .btn{font-size:11px;padding:7px 6px}.heroart{min-height:150px}#categoryShowcase .feature{min-height:84px!important;padding:14px}.section{padding:22px 0 32px}}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{scroll-behavior:auto!important;animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important}}
 
+
+/* Correção: permitir rolagem em todas as áreas da janela Meu Perfil */
+#profileModal{align-items:flex-start;overflow-y:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch}
+#profileModal .profile-modal{max-height:calc(100vh - 36px);max-height:calc(100dvh - 36px);overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain;-webkit-overflow-scrolling:touch;touch-action:pan-y}
+#profileModal .profile-content{min-height:0}
+@media(max-width:600px){#profileModal{padding:10px}#profileModal .profile-modal{max-height:calc(100vh - 20px);max-height:calc(100dvh - 20px);border-radius:15px}}
 </style>
 </head>
 <body>
