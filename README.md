@@ -58,6 +58,8 @@ Loja gamer em desenvolvimento. O backend usa Node.js, Express e SQLite para cat�
 - `BACKUP_S3_BUCKET`, `BACKUP_S3_REGION`, `BACKUP_S3_ACCESS_KEY_ID`, `BACKUP_S3_SECRET_ACCESS_KEY`: habilitam cópia externa automática para bucket S3 privado. `BACKUP_S3_ENDPOINT` é opcional para provedores compatíveis; `BACKUP_S3_PREFIX` define a pasta/chave inicial.
 - `npm run db:verify-backup -- /caminho/backup.sqlite`: verifica integridade SQLite e referências antes de uma restauração.
 
+Para validar uma cópia, execute o comando acima no ambiente com as dependências instaladas. Para restaurar, faça isso em uma janela de manutenção: pare o serviço, guarde uma cópia do banco atual, verifique o backup, substitua o arquivo apontado por `DB_PATH` e só então reinicie. Nunca teste restauração sobre a única cópia do banco ativo.
+
 A conta de vendedor e credenciais de produção devem ser configuradas por um responsável adulto no painel de variáveis privadas da hospedagem. Nunca cole credenciais em conversas, HTML, commits ou repositórios.
 
 ## Limitações atuais
@@ -67,7 +69,7 @@ A conta de vendedor e credenciais de produção devem ser configuradas por um re
 - O formulário de avaliações fica nos detalhes do produto e só aparece para clientes autenticados com compra paga elegível.
 - Cupons podem ser criados e ativados/desativados no painel; o cliente pode inserir o código no checkout.
 - Não existe carteira de dinheiro real. O saldo em reais continua desativado; Frost Points são recompensa promocional e não equivalem a dinheiro. O resgate de pontos reduz o valor do pedido no checkout.
-- O backup local é automático. O backup externo S3 só começa após configurar as cinco variáveis obrigatórias no Render e testar o acesso ao bucket. Crie um bucket privado, restrinja as permissões da chave a gravar/ler apenas a pasta de backup e habilite versionamento/retenção no provedor. Nunca coloque essas credenciais no GitHub ou no chat.
+- O backup local é automático. O backup externo S3 só começa após configurar as quatro variáveis obrigatórias no Render (`BACKUP_S3_BUCKET`, `BACKUP_S3_REGION`, `BACKUP_S3_ACCESS_KEY_ID`, `BACKUP_S3_SECRET_ACCESS_KEY`) e testar o acesso ao bucket. Crie um bucket privado, restrinja as permissões da chave a gravar/ler apenas a pasta de backup e habilite versionamento/retenção no provedor. Nunca coloque essas credenciais no GitHub ou no chat.
 - O código de pagamento ainda precisa de revisão de conformidade com a documentação atual do Mercado Pago e teste Sandbox completo.
 
 ## Configuração de Sandbox
