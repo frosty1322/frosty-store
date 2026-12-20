@@ -8,7 +8,8 @@
   },
   "scripts": {
     "start": "node server.js",
-    "dev": "node --watch server.js"
+    "dev": "node --watch server.js",
+    "db:verify-backup": "node scripts/verify-backup.js"
   },
   "dependencies": {
     "better-sqlite3": "^13.2.0",
