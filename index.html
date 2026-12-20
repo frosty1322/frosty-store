@@ -53,7 +53,7 @@ const defaultProducts=[
 ];
 let products = [];
 let catalogLoaded = false;
-async async function loadServerCatalog(){
+async function loadServerCatalog(){
   const target=document.getElementById('products');
   if(target)target.innerHTML='<div class="empty">Carregando catálogo do servidor...</div>';
   try{
@@ -96,10 +96,10 @@ let activeOrder=null;
 async function checkout(){
  if(!catalogLoaded||!cart.length){alert('Catálogo indisponível ou carrinho vazio.');return}
  const email=document.getElementById('checkoutEmail').value.trim();
- const doc=document.getElementById('checkoutDoc').value.replace(/\\D/g,'');
+ const doc=document.getElementById('checkoutDoc').value.replace(/\D/g,'');
  const identificationType=document.getElementById('checkoutDocType').value;
  const status=document.getElementById('checkoutStatus'),result=document.getElementById('pixResult');
- if(!/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(email)||doc.length<8||doc.length>14){alert('Confira o e-mail e o documento do pagador.');return}
+ if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)||doc.length<8||doc.length>14){alert('Confira o e-mail e o documento do pagador.');return}
  status.textContent='Criando pedido no servidor...';result.innerHTML='';
  try{
   const orderResponse=await fetch('/api/orders',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({email,items:cart.map(x=>({id:x.id,qty:x.qty}))})});
