@@ -26,7 +26,7 @@ Loja gamer em desenvolvimento. O backend usa Node.js, Express e SQLite para cat�
 - Cabeçalhos de segurança HTTP, ocultação da identificação do Express e HTTPS Strict-Transport-Security quando a conexão chega por TLS.
 - Limites persistidos no SQLite: painel (5 tentativas de entrada/15 min e 300 chamadas administrativas/15 min por IP), login (10/15 min), cadastro (5/hora), criação de pedido (15/15 min), Pix (10/15 min) e webhook (120/min). Respostas bloqueadas retornam HTTP 429 e Retry-After.
 - Limpeza de sessões expiradas durante novos logins/cadastros e tratamento seguro de cookies malformados.
-- Backup automático do SQLite após a inicialização e a cada 24 horas, mantendo até 7 cópias locais com permissões restritas.
+- Backup automático do SQLite após a inicialização e a cada 24 horas, mantendo até 7 cópias locais com permissões restritas; com credenciais privadas S3 completas, também envia cada cópia para um bucket externo usando criptografia AES256 no servidor.
 - Cadastro de itens digitais privados pelo painel: em cada produto, use **Adicionar códigos** e cole um código por linha. Os códigos ficam no banco do servidor e não são retornados no catálogo.
 - Criação de Pix pelo servidor com chave de idempotência. O Access Token nunca vai ao navegador.
 - Webhook HMAC-SHA256, consulta do pagamento na API do Mercado Pago e conferência de referência, valor e moeda.
@@ -55,6 +55,8 @@ Loja gamer em desenvolvimento. O backend usa Node.js, Express e SQLite para cat�
 - `MP_ENVIRONMENT`: deve ser `sandbox`; o backend bloqueia tokens de produção e pagamentos reais nesta etapa.
 - `DB_PATH`: caminho persistente do arquivo SQLite (no Render, use `/var/data/frost-store.sqlite` com Persistent Disk montado em `/var/data`).
 - `DB_BACKUP_DIR` (opcional): diretório local das cópias; padrão `<pasta-do-banco>/backups` (no Render, pode ser `/var/data/backups`).
+- `BACKUP_S3_BUCKET`, `BACKUP_S3_REGION`, `BACKUP_S3_ACCESS_KEY_ID`, `BACKUP_S3_SECRET_ACCESS_KEY`: habilitam cópia externa automática para bucket S3 privado. `BACKUP_S3_ENDPOINT` é opcional para provedores compatíveis; `BACKUP_S3_PREFIX` define a pasta/chave inicial.
+- `npm run db:verify-backup -- /caminho/backup.sqlite`: verifica integridade SQLite e referências antes de uma restauração.
 
 A conta de vendedor e credenciais de produção devem ser configuradas por um responsável adulto no painel de variáveis privadas da hospedagem. Nunca cole credenciais em conversas, HTML, commits ou repositórios.
 
@@ -65,7 +67,7 @@ A conta de vendedor e credenciais de produção devem ser configuradas por um re
 - O formulário de avaliações fica nos detalhes do produto e só aparece para clientes autenticados com compra paga elegível.
 - Cupons podem ser criados e ativados/desativados no painel; o cliente pode inserir o código no checkout.
 - Não existe carteira de dinheiro real. O saldo em reais continua desativado; Frost Points são recompensa promocional e não equivalem a dinheiro. O resgate de pontos reduz o valor do pedido no checkout.
-- O backup automático implementado é local, no mesmo volume do banco. Configure também backup externo/off-site no provedor ou em armazenamento privado: cópias no mesmo disco não protegem contra perda desse disco.
+- O backup local é automático. O backup externo S3 só começa após configurar as cinco variáveis obrigatórias no Render e testar o acesso ao bucket. Crie um bucket privado, restrinja as permissões da chave a gravar/ler apenas a pasta de backup e habilite versionamento/retenção no provedor. Nunca coloque essas credenciais no GitHub ou no chat.
 - O código de pagamento ainda precisa de revisão de conformidade com a documentação atual do Mercado Pago e teste Sandbox completo.
 
 ## Configuração de Sandbox
@@ -77,7 +79,7 @@ No Render, configure `MP_ENVIRONMENT=sandbox`, um Access Token de teste que come
 - Hospede o backend em serviço Node.js com armazenamento persistente e HTTPS. GitHub Pages, sozinho, não executa Express nem mantém SQLite.
 - Configure primeiro credenciais de teste e URL pública de webhook.
 - Teste pedido, estoque insuficiente, assinatura inválida, webhook repetido, valor adulterado, pagamento aprovado/rejeitado e entrega protegida.
-- Configure backup externo/off-site do banco e teste a restauração; o backup local automático não substitui essa cópia.
+- Configure o bucket S3 privado e valide a primeira cópia externa; teste a verificação e a restauração em uma cópia separada antes de depender do backup.
 - No Render, confirme que existe Persistent Disk montado em `/var/data` e configure `DB_PATH=/var/data/frost-store.sqlite`.
 - A entrega automática funciona apenas para códigos digitais cadastrados no estoque privado. Contas de terceiros exigem análise dos termos das plataformas; não anuncie transferências proibidas.
 - A configuração de produção permanece desabilitada até os testes e a revisão por um responsável adulto.
