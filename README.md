@@ -21,7 +21,9 @@ Loja gamer em desenvolvimento. O backend usa Node.js, Express e SQLite para cat�
 - Avaliações exibidas nos detalhes do produto; clientes autenticados podem avaliar somente pedidos pagos elegíveis, com uma avaliação por produto/pedido/cliente.
 - Cupons reservam o uso enquanto o pedido aguarda pagamento; só contam como utilizados após confirmação e são liberados em pedidos rejeitados ou falhos.
 - Cupons percentuais com limite de usos e validade, gerenciados no painel administrativo.
-- Estatísticas de pedidos e faturamento confirmado no painel administrativo.
+- Painel administrativo conectado: filtros de pedidos por status, detalhes do pedido, resumo financeiro, ticket médio, estoque digital disponível/reservado/entregue, relatórios por período e produtos mais vendidos.
+- Gerenciamento de catálogo no painel: criar, editar, arquivar produtos, adicionar códigos digitais e remover apenas códigos ainda disponíveis.
+- Histórico administrativo de alterações em produtos, estoque e cupons, sem registrar os códigos secretos.
 - Área administrativa: o atalho Ctrl+Shift+A solicita o token administrativo. O token é enviado apenas em memória na aba e as rotas de alteração exigem Bearer token.
 - Cabeçalhos de segurança HTTP, ocultação da identificação do Express e HTTPS Strict-Transport-Security quando a conexão chega por TLS.
 - Limites persistidos no SQLite: painel (5 tentativas de entrada/15 min e 300 chamadas administrativas/15 min por IP), login (10/15 min), cadastro (5/hora), criação de pedido (15/15 min), Pix (10/15 min) e webhook (120/min). Respostas bloqueadas retornam HTTP 429 e Retry-After.
