@@ -318,6 +318,12 @@ app.get('/api/products/:id/reviews',(req,res)=>{
  const rows=db.prepare('SELECT r.rating,r.comment,r.created_at,u.display_name FROM product_reviews r JOIN users u ON u.id=r.user_id WHERE r.product_id=? ORDER BY r.created_at DESC LIMIT 50').all(Number(req.params.id));
  res.json(rows);
 });
+app.get('/api/products/:id/review-orders',requireUser,(req,res)=>{
+ const productId=Number(req.params.id);
+ if(!Number.isSafeInteger(productId)||productId<1)return res.status(400).json({error:'INVALID_PRODUCT'});
+ const rows=db.prepare("SELECT o.id,o.paid_at FROM orders o JOIN order_items i ON i.order_id=o.id LEFT JOIN product_reviews r ON r.order_id=o.id AND r.product_id=i.product_id AND r.user_id=o.user_id WHERE o.user_id=? AND o.status='paid' AND i.product_id=? AND r.id IS NULL ORDER BY o.paid_at DESC LIMIT 30").all(req.user.id,productId);
+ res.set('Cache-Control','no-store').json(rows);
+});
 app.post('/api/admin/coupons',adminOnly,(req,res)=>{
  const code=String(req.body?.code||'').trim().toUpperCase(),discount=Number(req.body?.discount_percent),max=Number(req.body?.max_uses||100),expires=req.body?.expires_at?String(req.body.expires_at):null;
  if(!/^[A-Z0-9_-]{3,24}$/.test(code)||!Number.isInteger(discount)||discount<1||discount>80||!Number.isInteger(max)||max<1||max>100000)return res.status(400).json({error:'INVALID_COUPON'});
