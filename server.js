@@ -233,7 +233,7 @@ app.get('/api/health', (_req, res) => {
 });
 
 app.get('/api/products', (_req, res) => {
-  const products = db.prepare(`SELECT id,name,category AS cat,price_cents,icon,description AS desc,stock,image_data,featured,
+  const products = db.prepare(`SELECT id,name,category AS cat,price_cents,icon,description AS "desc",stock,image_data,featured,
     CASE WHEN offer_price_cents IS NOT NULL AND offer_expires_at IS NOT NULL AND datetime(offer_expires_at)>datetime('now') THEN offer_price_cents ELSE NULL END AS offer_price_cents,
     CASE WHEN offer_price_cents IS NOT NULL AND offer_expires_at IS NOT NULL AND datetime(offer_expires_at)>datetime('now') THEN offer_expires_at ELSE NULL END AS offer_expires_at
     FROM products WHERE active=1 ORDER BY featured DESC,id`).all()
@@ -496,8 +496,10 @@ app.get('/api/products/:id/review-orders',requireUser,(req,res)=>{
  res.set('Cache-Control','no-store').json(rows);
 });
 app.post('/api/admin/coupons',adminOnly,(req,res)=>{
- const code=String(req.body?.code||'').trim().toUpperCase(),discount=Number(req.body?.discount_percent),max=Number(req.body?.max_uses||100),expires=req.body?.expires_at?String(req.body.expires_at):null;
- if(!/^[A-Z0-9_-]{3,24}$/.test(code)||!Number.isInteger(discount)||discount<1||discount>80||!Number.isInteger(max)||max<1||max>100000)return res.status(400).json({error:'INVALID_COUPON'});
+ const code=String(req.body?.code||'').trim().toUpperCase(),discount=Number(req.body?.discount_percent),max=Number(req.body?.max_uses||100),rawExpiry=req.body?.expires_at?String(req.body.expires_at):'';
+ const expiryMs=rawExpiry?Date.parse(rawExpiry):NaN;
+ const expires=rawExpiry&&Number.isFinite(expiryMs)?new Date(expiryMs).toISOString():null;
+ if(!/^[A-Z0-9_-]{3,24}$/.test(code)||!Number.isInteger(discount)||discount<1||discount>80||!Number.isInteger(max)||max<1||max>100000||(rawExpiry&&!expires))return res.status(400).json({error:'INVALID_COUPON'});
  try{db.prepare('INSERT INTO coupons(code,discount_percent,max_uses,expires_at) VALUES(?,?,?,?)').run(code,discount,max,expires);auditAdmin(req,'coupon.create','coupon',code,{discount_percent:discount,max_uses:max});res.status(201).json({ok:true});}
  catch(_e){res.status(409).json({error:'COUPON_EXISTS'});}
 });
