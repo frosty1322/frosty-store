@@ -35,8 +35,8 @@ Loja gamer em desenvolvimento. O backend usa Node.js, Express e SQLite para cat�
 - Limpeza de sessões expiradas durante novos logins/cadastros e tratamento seguro de cookies malformados.
 - Backup automático do SQLite após a inicialização e a cada 24 horas, mantendo até 7 cópias locais com permissões restritas; com credenciais privadas S3 completas, também envia cada cópia para um bucket externo usando criptografia AES256 no servidor.
 - Cadastro de itens digitais privados pelo painel: em cada produto, use **Adicionar códigos** e cole um código por linha. Os códigos ficam no banco do servidor e não são retornados no catálogo.
-- Criação de Pix pelo servidor com chave de idempotência. O chave de API nunca vai ao navegador.
-- Webhook HMAC-SHA256, consulta do pagamento na API do AbacatePay e conferência de referência, valor e moeda.
+- Criação de Pix pelo servidor na API v2 da AbacatePay, com `externalId` vinculado ao pedido; a chave privada nunca vai ao navegador.
+- Webhook v2 `transparent.completed`, com verificação do secret e da assinatura HMAC-SHA256 sobre o corpo bruto, além de conferência do ID externo, cobrança, valor e Modo Teste.
 - Os itens digitais reservados só são marcados como entregues após o webhook confirmar pagamento aprovado.
 - A entrega exige token de acesso aleatório específico do pedido e só é retornada depois do status pago.
 
@@ -59,7 +59,7 @@ Loja gamer em desenvolvimento. O backend usa Node.js, Express e SQLite para cat�
 - `ABACATEPAY_API_KEY`: chave de API de teste do AbacatePay (deve começar com `abc_dev_`).
 - `ABACATEPAY_WEBHOOK_SECRET`: segredo aleatório do webhook v2, com pelo menos 32 caracteres e igual ao cadastrado no painel AbacatePay.
 - `ABACATEPAY_WEBHOOK_URL`: URL pública HTTPS exata `https://frosty-store-7ij7.onrender.com/api/abacatepay/webhook`.
-- `ABACATEPAY_ENVIRONMENT`: deve ser `sandbox`; o backend bloqueia tokens de produção e pagamentos reais nesta etapa.
+- `ABACATEPAY_ENVIRONMENT`: deve ser `sandbox`; o backend bloqueia chaves de produção e pagamentos reais nesta etapa.
 - `DB_PATH`: caminho persistente do arquivo SQLite (no Render, use `/var/data/frost-store.sqlite` com Persistent Disk montado em `/var/data`).
 - `DB_BACKUP_DIR` (opcional): diretório local das cópias; padrão `<pasta-do-banco>/backups` (no Render, pode ser `/var/data/backups`).
 - `BACKUP_S3_BUCKET`, `BACKUP_S3_REGION`, `BACKUP_S3_ACCESS_KEY_ID`, `BACKUP_S3_SECRET_ACCESS_KEY`: habilitam cópia externa automática para bucket S3 privado. `BACKUP_S3_ENDPOINT` é opcional para provedores compatíveis; `BACKUP_S3_PREFIX` define a pasta/chave inicial.
@@ -80,6 +80,7 @@ A conta de vendedor, verificação empresarial e credenciais de produção devem
 - Não existe carteira de dinheiro real. O saldo em reais continua desativado; Frost Points são recompensa promocional e não equivalem a dinheiro. O resgate de pontos reduz o valor do pedido no checkout.
 - O backup local é automático. O backup externo S3 só começa após configurar as quatro variáveis obrigatórias no Render (`BACKUP_S3_BUCKET`, `BACKUP_S3_REGION`, `BACKUP_S3_ACCESS_KEY_ID`, `BACKUP_S3_SECRET_ACCESS_KEY`) e testar o acesso ao bucket. Crie um bucket privado, restrinja as permissões da chave a gravar/ler apenas a pasta de backup e habilite versionamento/retenção no provedor. Nunca coloque essas credenciais no GitHub ou no chat.
 - O código de pagamento ainda precisa de teste Sandbox completo, incluindo webhook real de teste, evento repetido, assinatura inválida, valor incorreto, timeout de rede e entrega protegida.
+- Na primeira inicialização após a troca, pedidos pendentes sem ID de cobrança são cancelados e suas reservas liberadas. Pedidos pendentes que já têm ID de cobrança são preservados para conferência manual; não recebem entrega automática.
 
 ## Configuração de Sandbox
 
