@@ -495,7 +495,7 @@ app.post('/api/mercadopago/webhook', async (req, res) => {
           db.prepare("UPDATE digital_inventory SET status='delivered' WHERE order_id=? AND status='reserved'").run(order.id);
           const buyer=db.prepare('SELECT user_id,amount_cents FROM orders WHERE id=?').get(order.id);
           if(buyer.user_id){
-            const points=Math.floor(buyer.amount_cents/100);
+            const points=Math.floor(buyer.amount_cents);
             if(points>0)db.prepare('INSERT OR IGNORE INTO points_ledger(user_id,order_id,points) VALUES(?,?,?)').run(buyer.user_id,order.id,points);
           }
         }
