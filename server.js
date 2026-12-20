@@ -302,18 +302,37 @@ app.get('/api/products', (_req, res) => {
 
 // Catálogo só pode ser alterado por chamada autenticada do servidor/painel administrativo seguro.
 app.post('/api/admin/products', adminOnly, (req, res) => {
-  const { name, cat, price, stock, icon = '🎮', desc = '' } = req.body || {};
+  const { name, cat, price, icon = '🎮', desc = '' } = req.body || {};
   const priceCents = cents(price);
+  const items = req.body?.items === undefined ? [] : req.body.items;
   if (typeof name !== 'string' || !name.trim() || name.length > 120 ||
-      !['Steam','Roblox'].includes(cat) || !Number.isInteger(priceCents) ||
-      !Number.isSafeInteger(priceCents) || priceCents < MIN_PIX_CENTS || priceCents > MAX_MONEY_CENTS || stock !== 0 ||
+      !['Steam','Roblox'].includes(cat) || !Number.isSafeInteger(priceCents) ||
+      priceCents < MIN_PIX_CENTS || priceCents > MAX_MONEY_CENTS ||
+      !Array.isArray(items) || items.length > 100 ||
+      !items.every(v => typeof v === 'string' && v.trim().length >= 4 && v.trim().length <= 500) ||
+      (req.body?.stock !== undefined && req.body.stock !== 0) ||
       typeof icon !== 'string' || typeof desc !== 'string') {
-    return res.status(400).json({ error: 'INVALID_PRODUCT' });
+    return res.status(400).json({ error: 'INVALID_PRODUCT_OR_STOCK', message: 'Informe nome, categoria, preço e até 100 códigos digitais reais (um por linha). O estoque é calculado pelos códigos cadastrados.' });
   }
-  const result = db.prepare('INSERT INTO products(name,category,price_cents,icon,description,stock,featured) VALUES(?,?,?,?,?,?,1)')
-    .run(name.trim(), cat, priceCents, icon.slice(0,12), desc.slice(0,2000), stock);
-  auditAdmin(req,'product.create','product',result.lastInsertRowid,{category:cat,price_cents:priceCents});
-  res.status(201).json({ id: result.lastInsertRowid });
+  try {
+    const create = db.transaction(() => {
+      const result = db.prepare('INSERT INTO products(name,category,price_cents,icon,description,stock,featured) VALUES(?,?,?,?,?,?,1)')
+        .run(name.trim(), cat, priceCents, icon.slice(0,12), desc.slice(0,2000), 0);
+      const productId = result.lastInsertRowid;
+      if (items.length) {
+        const add = db.prepare('INSERT INTO digital_inventory(product_id,secret) VALUES(?,?)');
+        items.forEach(value => add.run(productId, value.trim()));
+      }
+      const available = db.prepare("SELECT COUNT(*) AS n FROM digital_inventory WHERE product_id=? AND status='available'").get(productId).n;
+      db.prepare('UPDATE products SET stock=? WHERE id=?').run(available, productId);
+      return { id: productId, available };
+    });
+    const created = create();
+    auditAdmin(req,'product.create','product',created.id,{category:cat,price_cents:priceCents,initial_stock:created.available});
+    res.status(201).json({ id: created.id, added: items.length, available: created.available });
+  } catch (_error) {
+    res.status(409).json({ error: 'DUPLICATE_OR_INVALID_ITEM', message: 'Um ou mais códigos são inválidos ou já estão cadastrados. Nenhum estoque foi adicionado.' });
+  }
 });
 
 app.patch('/api/admin/products/:id', adminOnly, (req, res) => {
@@ -323,17 +342,34 @@ app.patch('/api/admin/products/:id', adminOnly, (req, res) => {
   const name = req.body.name === undefined ? p.name : String(req.body.name).trim();
   const cat = req.body.cat === undefined ? p.category : req.body.cat;
   const price = req.body.price === undefined ? p.price_cents : cents(req.body.price);
-  const stock = req.body.stock === undefined ? p.stock : req.body.stock;
   const icon = req.body.icon === undefined ? p.icon : String(req.body.icon);
   const desc = req.body.desc === undefined ? p.description : String(req.body.desc);
+  const items = req.body.digital_items === undefined ? [] : req.body.digital_items;
   if (!name || name.length > 120 || !['Steam','Roblox'].includes(cat) ||
       !Number.isSafeInteger(price) || price < MIN_PIX_CENTS || price > MAX_MONEY_CENTS ||
-      !Number.isInteger(stock) || stock < 0) return res.status(400).json({ error: 'INVALID_PRODUCT', message: 'O preço deve ser de pelo menos R$ 1,00 e caber no limite de armazenamento.' });
-  if(req.body.stock!==undefined)return res.status(409).json({error:'STOCK_MANAGED_BY_DIGITAL_ITEMS',message:'O estoque é calculado automaticamente pelos códigos digitais disponíveis.'});
-  db.prepare('UPDATE products SET name=?,category=?,price_cents=?,stock=?,icon=?,description=? WHERE id=?')
-    .run(name,cat,price,stock,icon.slice(0,12),desc.slice(0,2000),id);
-  auditAdmin(req,'product.update','product',id,{category:cat,price_cents:price,stock_changed:req.body.stock!==undefined});
-  res.json({ ok: true });
+      !Array.isArray(items) || items.length > 100 ||
+      !items.every(v => typeof v === 'string' && v.trim().length >= 4 && v.trim().length <= 500) ||
+      req.body.stock !== undefined) {
+    return res.status(400).json({ error: 'INVALID_PRODUCT_OR_STOCK', message: 'Confira os dados. Para aumentar o estoque, adicione códigos digitais reais no campo de estoque desta edição.' });
+  }
+  try {
+    const update = db.transaction(() => {
+      db.prepare('UPDATE products SET name=?,category=?,price_cents=?,icon=?,description=? WHERE id=?')
+        .run(name,cat,price,icon.slice(0,12),desc.slice(0,2000),id);
+      if (items.length) {
+        const add = db.prepare('INSERT INTO digital_inventory(product_id,secret) VALUES(?,?)');
+        items.forEach(value => add.run(id, value.trim()));
+      }
+      const available = db.prepare("SELECT COUNT(*) AS n FROM digital_inventory WHERE product_id=? AND status='available'").get(id).n;
+      db.prepare('UPDATE products SET stock=? WHERE id=?').run(available,id);
+      return available;
+    });
+    const available = update();
+    auditAdmin(req,'product.update','product',id,{category:cat,price_cents:price,inventory_added:items.length,available});
+    res.json({ ok:true, added:items.length, available });
+  } catch (_error) {
+    res.status(409).json({ error:'DUPLICATE_OR_INVALID_ITEM', message:'Um ou mais códigos são inválidos ou já estão cadastrados. As alterações não foram aplicadas.' });
+  }
 });
 
 app.put('/api/admin/products/:id/image',adminOnly,(req,res)=>{
@@ -373,21 +409,7 @@ app.patch('/api/admin/products/:id/offer',adminOnly,(req,res)=>{
   res.json({ok:true,offer_price:Number(money(offer)),expires_at:new Date(expiry).toISOString()});
 });
 
-app.post('/api/admin/products/:id/digital-items',adminOnly,(req,res)=>{
-  const productId=Number(req.params.id);
-  if(!db.prepare('SELECT id FROM products WHERE id=? AND active=1').get(productId))return res.sendStatus(404);
-  const items=req.body?.items;
-  if(!Array.isArray(items)||items.length<1||items.length>100||!items.every(v=>typeof v==='string'&&v.trim().length>=4&&v.trim().length<=500))return res.status(400).json({error:'INVALID_DIGITAL_ITEMS'});
-  try{
-    const add=db.prepare('INSERT INTO digital_inventory(product_id,secret) VALUES(?,?)');
-    const tx=db.transaction(values=>values.forEach(v=>add.run(productId,v.trim())));
-    tx(items);
-    const available=db.prepare("SELECT COUNT(*) AS n FROM digital_inventory WHERE product_id=? AND status='available'").get(productId).n;
-    db.prepare('UPDATE products SET stock=? WHERE id=?').run(available,productId);
-    auditAdmin(req,'inventory.add','product',productId,{added:items.length,available});
-    res.status(201).json({added:items.length,available});
-  }catch(_err){res.status(409).json({error:'DUPLICATE_OR_INVALID_ITEM'});}
-});
+
 app.delete('/api/admin/products/:id', adminOnly, (req, res) => {
   const id=Number(req.params.id),result=db.prepare('UPDATE products SET active=0 WHERE id=?').run(id);
   if(!result.changes)return res.sendStatus(404);
