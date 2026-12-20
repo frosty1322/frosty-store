@@ -103,6 +103,8 @@ if (!orderColumns.includes('access_token_hash')) db.exec('ALTER TABLE orders ADD
 if (!orderColumns.includes('user_id')) db.exec('ALTER TABLE orders ADD COLUMN user_id INTEGER REFERENCES users(id)');
 if (!orderColumns.includes('coupon_code')) db.exec('ALTER TABLE orders ADD COLUMN coupon_code TEXT');
 if (!orderColumns.includes('discount_cents')) db.exec('ALTER TABLE orders ADD COLUMN discount_cents INTEGER NOT NULL DEFAULT 0');
+if (!orderColumns.includes('redeemed_points')) db.exec('ALTER TABLE orders ADD COLUMN redeemed_points INTEGER NOT NULL DEFAULT 0');
+db.exec("CREATE TABLE IF NOT EXISTS point_redemptions (order_id TEXT PRIMARY KEY REFERENCES orders(id), user_id INTEGER NOT NULL REFERENCES users(id), points INTEGER NOT NULL CHECK(points>0), status TEXT NOT NULL CHECK(status IN ('reserved','used')))" );
 const seed = db.prepare('SELECT COUNT(*) AS n FROM products').get().n;
 if (!seed) {
   const insert = db.prepare('INSERT INTO products (id,name,category,price_cents,icon,description,stock) VALUES (?,?,?,?,?,?,?)');
@@ -303,8 +305,11 @@ app.get('/api/account/orders',requireUser,(req,res)=>{
 });
 app.get('/api/account/points',requireUser,(req,res)=>{
   const rows=db.prepare('SELECT points,order_id,created_at FROM points_ledger WHERE user_id=? ORDER BY id DESC LIMIT 100').all(req.user.id);
-  const total=db.prepare('SELECT COALESCE(SUM(points),0) AS n FROM points_ledger WHERE user_id=?').get(req.user.id).n;
-  res.set('Cache-Control','no-store').json({balance:total,entries:rows});
+  const earned=db.prepare('SELECT COALESCE(SUM(points),0) AS n FROM points_ledger WHERE user_id=?').get(req.user.id).n;
+  const spent=db.prepare("SELECT COALESCE(SUM(points),0) AS n FROM point_redemptions WHERE user_id=? AND status IN ('reserved','used')").get(req.user.id).n;
+  const total=earned-spent;
+  const redemptions=db.prepare('SELECT order_id,points,status FROM point_redemptions WHERE user_id=? ORDER BY rowid DESC LIMIT 100').all(req.user.id);
+  res.set('Cache-Control','no-store').json({balance:total,entries:rows,redemptions});
 });
 app.post('/api/reviews',requireUser,(req,res)=>{
   const productId=Number(req.body?.product_id),orderId=String(req.body?.order_id||''),rating=Number(req.body?.rating),comment=String(req.body?.comment||'').trim().slice(0,1000);
@@ -392,7 +397,21 @@ app.post('/api/orders', (req, res) => {
         if(reserved.changes!==1)throw new Error('INVALID_COUPON');
       }
       total-=discount;
-      db.prepare('INSERT INTO orders(id,amount_cents,payer_email,access_token_hash,user_id,coupon_code,discount_cents) VALUES(?,?,?,?,?,?,?)').run(orderId,total,email.trim().toLowerCase(),accessHash,buyer?.id||null,couponCode||null,discount);
+      let redeemedPoints=0;
+      if(buyer && req.body?.redeem_points){
+        const requested=Number(req.body.redeem_points);
+        if(!Number.isSafeInteger(requested)||requested<1000||requested%1000!==0)throw new Error('INVALID_POINTS_REDEMPTION');
+        const earned=db.prepare('SELECT COALESCE(SUM(points),0) AS n FROM points_ledger WHERE user_id=?').get(buyer.id).n;
+        const spent=db.prepare("SELECT COALESCE(SUM(points),0) AS n FROM point_redemptions WHERE user_id=? AND status IN ('reserved','used')").get(buyer.id).n;
+        const available=earned-spent;
+        const maxByTotal=Math.floor(total/100)*1000;
+        redeemedPoints=Math.min(requested,available,maxByTotal);
+        if(redeemedPoints!==requested)throw new Error('INSUFFICIENT_POINTS');
+        discount+=Math.floor(redeemedPoints/1000)*100;
+        total-=Math.floor(redeemedPoints/1000)*100;
+      } else if(req.body?.redeem_points){throw new Error('LOGIN_REQUIRED_FOR_POINTS')}
+      db.prepare('INSERT INTO orders(id,amount_cents,payer_email,access_token_hash,user_id,coupon_code,discount_cents,redeemed_points) VALUES(?,?,?,?,?,?,?,?)').run(orderId,total,email.trim().toLowerCase(),accessHash,buyer?.id||null,couponCode||null,discount,redeemedPoints);
+      if(redeemedPoints)db.prepare("INSERT INTO point_redemptions(order_id,user_id,points,status) VALUES(?,?,?,'reserved')").run(orderId,buyer.id,redeemedPoints);
       for (const { product, qty, digital } of lines) {
         const changed = db.prepare('UPDATE products SET stock=stock-? WHERE id=? AND stock>=?').run(qty, product.id, qty);
         if (changed.changes !== 1) throw new Error('OUT_OF_STOCK');
@@ -472,6 +491,7 @@ function releaseReservedOrder(orderId, status) {
     db.prepare("UPDATE digital_inventory SET status='available',order_id=NULL WHERE order_id=? AND status='reserved'").run(orderId);
     const coupon=db.prepare('SELECT coupon_code FROM orders WHERE id=?').get(orderId);
     if(coupon?.coupon_code)db.prepare('UPDATE coupons SET reserved_count=MAX(0,reserved_count-1) WHERE code=?').run(coupon.coupon_code);
+    db.prepare("DELETE FROM point_redemptions WHERE order_id=? AND status='reserved'").run(orderId);
   });
   release();
 }
@@ -514,6 +534,7 @@ app.post('/api/mercadopago/webhook', async (req, res) => {
           const paidOrder=db.prepare('SELECT user_id,amount_cents,coupon_code FROM orders WHERE id=?').get(order.id);
           if(paidOrder.coupon_code)db.prepare('UPDATE coupons SET reserved_count=MAX(0,reserved_count-1),used_count=used_count+1 WHERE code=?').run(paidOrder.coupon_code);
           const buyer=paidOrder;
+          db.prepare("UPDATE point_redemptions SET status='used' WHERE order_id=? AND status='reserved'").run(order.id);
           if(buyer.user_id){
             const points=Math.floor(buyer.amount_cents);
             if(points>0)db.prepare('INSERT OR IGNORE INTO points_ledger(user_id,order_id,points) VALUES(?,?,?)').run(buyer.user_id,order.id,points);
