@@ -3,6 +3,7 @@ const express = require('express');
 const path = require('path');
 const crypto = require('crypto');
 const fs = require('fs');
+const { S3Client, PutObjectCommand } = require('@aws-sdk/client-s3');
 const Database = require('better-sqlite3');
 
 const app = express();
@@ -726,6 +727,33 @@ const backupDir = process.env.DB_BACKUP_DIR
   ? path.resolve(process.env.DB_BACKUP_DIR)
   : path.join(path.dirname(path.resolve(dbPath)), 'backups');
 let backupRunning = false;
+const backupS3 = (() => {
+  const bucket=String(process.env.BACKUP_S3_BUCKET||'').trim();
+  const region=String(process.env.BACKUP_S3_REGION||'').trim();
+  const accessKeyId=String(process.env.BACKUP_S3_ACCESS_KEY_ID||'').trim();
+  const secretAccessKey=String(process.env.BACKUP_S3_SECRET_ACCESS_KEY||'').trim();
+  const endpoint=String(process.env.BACKUP_S3_ENDPOINT||'').trim();
+  const configured=[bucket,region,accessKeyId,secretAccessKey].every(Boolean);
+  if(!configured){
+    if(bucket||region||accessKeyId||secretAccessKey)console.warn('[backup] Configuração S3 incompleta; cópia externa desativada.');
+    return null;
+  }
+  return {
+    bucket,
+    prefix:String(process.env.BACKUP_S3_PREFIX||'frost-store/backups/').replace(/^\\/+|\\/+/g,'').replace(/\\/?$/,'/'),
+    client:new S3Client({region,credentials:{accessKeyId,secretAccessKey},...(endpoint?{endpoint,forcePathStyle:true}:{})})
+  };
+})();
+async function uploadBackupOffsite(file) {
+  if(!backupS3)return false;
+  const key=backupS3.prefix+path.basename(file);
+  await backupS3.client.send(new PutObjectCommand({
+    Bucket:backupS3.bucket,Key:key,Body:fs.createReadStream(file),
+    ContentType:'application/vnd.sqlite3',ServerSideEncryption:'AES256'
+  }));
+  console.log('[backup] Cópia externa enviada:',key);
+  return true;
+}
 async function createDatabaseBackup() {
   if (backupRunning) return;
   backupRunning = true;
@@ -736,6 +764,7 @@ async function createDatabaseBackup() {
     const destination = path.join(backupDir, `frost-store-${stamp}.sqlite`);
     await db.backup(destination);
     try { fs.chmodSync(destination, 0o600); } catch (_err) {}
+    if(backupS3)await uploadBackupOffsite(destination);
     const backups = fs.readdirSync(backupDir)
       .filter(name => /^frost-store-.*\.sqlite$/.test(name))
       .map(name => ({ name, time: fs.statSync(path.join(backupDir, name)).mtimeMs }))
