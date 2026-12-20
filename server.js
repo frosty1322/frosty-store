@@ -546,7 +546,7 @@ app.post('/api/orders', rateLimit('create-order',15,15*60*1000), (req, res) => {
       if (total < 100 || total > 1000000) throw new Error('INVALID_TOTAL'); // AbacatePay Pix exige no mínimo R$ 1,00.
       let discount=0;
       if(couponCode){
-        const coupon=db.prepare("SELECT * FROM coupons WHERE code=? AND active=1 AND used_count+reserved_count<max_uses AND (expires_at IS NULL OR expires_at>=date('now'))").get(couponCode);
+        const coupon=db.prepare("SELECT * FROM coupons WHERE code=? AND active=1 AND used_count+reserved_count<max_uses AND (expires_at IS NULL OR expires_at>=CURRENT_TIMESTAMP)").get(couponCode);
         if(!coupon)throw new Error('INVALID_COUPON');
         discount=Math.floor(total*coupon.discount_percent/100);
         const reserved=db.prepare('UPDATE coupons SET reserved_count=reserved_count+1 WHERE code=? AND active=1 AND used_count+reserved_count<max_uses').run(couponCode);
