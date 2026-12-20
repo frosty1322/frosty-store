@@ -64,6 +64,17 @@ app.use((req, res, next) => {
   next();
 });
 app.use(express.json({ limit: '2mb', verify: (req, _res, buffer) => { if (req.path === '/api/abacatepay/webhook') req.rawBody = Buffer.from(buffer); } }));
+// Nunca servir arquivos internos do projeto. A página pública é index.html;
+// arquivos de backend, configuração, documentação, migrações e bibliotecas ficam privados.
+app.use((req, res, next) => {
+  let pathname = req.path || '/';
+  try { pathname = decodeURIComponent(pathname); } catch (_error) { return res.sendStatus(400); }
+  const blocked = /^\/(?:server\.js|package(?:-lock)?\.json|README\.md|mcp-config-example\.json|\.env(?:\..*)?|\.gitignore)(?:\/|$)/i.test(pathname) ||
+    /^\/(?:lib|migrations|scripts|\.github)(?:\/|$)/i.test(pathname) ||
+    /(^|\/)\.(?!well-known(?:\/|$))/.test(pathname);
+  if (blocked) return res.sendStatus(404);
+  next();
+});
 app.use(express.static(__dirname, { dotfiles: 'deny', index: 'index.html' }));
 
 // Limites de requisição persistidos no PostgreSQL.
@@ -264,8 +275,8 @@ function paymentConfiguration() {
   };
 }
 
+// Diagnóstico público mínimo: não revelar provedores, permissões ou variáveis de ambiente.
 app.get('/api/health', (_req, res) => {
-  const payment = paymentConfiguration();
   let databaseConnected = false;
   try {
     db.prepare('SELECT 1 AS connected').get();
@@ -274,16 +285,23 @@ app.get('/api/health', (_req, res) => {
   const healthy = databaseConnected;
   res.set('Cache-Control', 'no-store').status(healthy ? 200 : 503).json({
     ok: healthy,
-    service: 'FROST STORE backend',
-    database: 'postgresql',
-    database_status: healthy ? 'connected' : 'unavailable',
-    database_storage: 'neon_managed_postgresql',
-    admin_token_configured: Boolean(process.env.FROST_ADMIN_TOKEN && process.env.FROST_ADMIN_TOKEN.length >= 32),
-    admin_email_configured: Boolean(ADMIN_ALLOWED_EMAIL),
-    catalog: 'server_managed',
-    payments: payment.pixReady ? 'abacatepay_sandbox_pix_enabled' : 'disabled_until_abacatepay_sandbox_key_is_configured',
-    payment_provider: 'abacatepay',
-    payment_checks: {
+    service: 'FROST STORE',
+    status: healthy ? 'online' : 'temporarily_unavailable'
+  });
+});
+
+// Diagnóstico operacional completo somente para dispositivos administrativos autorizados.
+app.get('/api/admin/health', adminOnly, (_req, res) => {
+  const payment = paymentConfiguration();
+  let databaseConnected = false;
+  try {
+    db.prepare('SELECT 1 AS connected').get();
+    databaseConnected = true;
+  } catch (_error) {}
+  res.set('Cache-Control', 'no-store').json({
+    ok: databaseConnected,
+    database_status: databaseConnected ? 'connected' : 'unavailable',
+    payments: {
       environment: payment.environment,
       api_key_configured: payment.apiKeyConfigured,
       sandbox_key: payment.sandboxKey,
@@ -291,7 +309,6 @@ app.get('/api/health', (_req, res) => {
       webhook_ready: payment.webhookReady,
       webhook_secret_configured: payment.webhookSecretConfigured,
       webhook_url_valid: payment.webhookUrlValid,
-      status_polling_requires_permission: 'TRANSPARENT:READ',
       setup_missing: payment.missing
     }
   });
