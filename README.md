@@ -16,6 +16,11 @@ Loja gamer em desenvolvimento. O backend usa Node.js, Express e SQLite para cat�
 - Preços calculados no backend a partir do banco; o navegador envia apenas IDs e quantidades.
 - Estoque reservado dentro de transação ao criar pedido.
 - Pedidos e itens persistidos no SQLite.
+- Contas de cliente: cadastro e login com senha derivada por scrypt e sessão em cookie HttpOnly/Secure/SameSite.
+- Histórico de pedidos e saldo de Frost Points persistidos no SQLite; pontos são creditados uma única vez após confirmação de pagamento para pedidos feitos com conta autenticada (R$ 1 gasto = 100 FP).
+- Avaliações vinculadas a uma compra paga e apenas uma avaliação por produto/pedido/cliente.
+- Cupons percentuais com limite de usos e validade, gerenciados no painel administrativo.
+- Estatísticas de pedidos e faturamento confirmado no painel administrativo.
 - Área administrativa: o atalho Ctrl+Shift+A solicita o token administrativo. O token é enviado apenas em memória na aba e protegido por HTTPS na hospedagem. As rotas de alteração exigem Bearer token.
 - Cadastro de itens digitais privados pelo painel: em cada produto, use **Adicionar códigos** e cole um código por linha. Os códigos ficam no banco do servidor e não são retornados no catálogo.
 - Criação de Pix pelo servidor com chave de idempotência. O Access Token nunca vai ao navegador.
@@ -45,6 +50,15 @@ Loja gamer em desenvolvimento. O backend usa Node.js, Express e SQLite para cat�
 - `DB_PATH`: caminho persistente do arquivo SQLite.
 
 A conta de vendedor e credenciais de produção devem ser configuradas por um responsável adulto no painel de variáveis privadas da hospedagem. Nunca cole credenciais em conversas, HTML, commits ou repositórios.
+
+## Limitações atuais
+
+- O login/cadastro e as APIs de conta estão conectados, mas ainda não há recuperação de senha, verificação de e-mail, login Google nem proteção antiabuso/rate limit completa.
+- A API de avaliações existe, mas o formulário visual para enviar avaliações ainda precisa ser adicionado ao detalhe do produto.
+- Cupons podem ser criados e ativados/desativados no painel; o cliente pode inserir o código no checkout.
+- Não existe carteira de dinheiro real. O saldo em reais continua desativado; Frost Points são recompensa promocional e não equivalem a dinheiro.
+- Backup automático externo ainda precisa ser configurado no provedor/armazenamento privado.
+- O código de pagamento ainda precisa de revisão de conformidade com a documentação atual do Mercado Pago e teste Sandbox completo.
 
 ## Antes de produção
 
