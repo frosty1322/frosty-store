@@ -18,7 +18,8 @@ Loja gamer em desenvolvimento. O backend usa Node.js, Express e SQLite para cat�
 - Pedidos e itens persistidos no SQLite.
 - Contas de cliente: cadastro e login com senha derivada por scrypt e sessão em cookie HttpOnly/Secure/SameSite.
 - Histórico de pedidos e saldo de Frost Points persistidos no SQLite; pontos são creditados uma única vez após confirmação de pagamento para pedidos feitos com conta autenticada (R$ 1 gasto = 100 FP).
-- Avaliações vinculadas a uma compra paga e apenas uma avaliação por produto/pedido/cliente.
+- Avaliações exibidas nos detalhes do produto; clientes autenticados podem avaliar somente pedidos pagos elegíveis, com uma avaliação por produto/pedido/cliente.
+- Cupons reservam o uso enquanto o pedido aguarda pagamento; só contam como utilizados após confirmação e são liberados em pedidos rejeitados ou falhos.
 - Cupons percentuais com limite de usos e validade, gerenciados no painel administrativo.
 - Estatísticas de pedidos e faturamento confirmado no painel administrativo.
 - Área administrativa: o atalho Ctrl+Shift+A solicita o token administrativo. O token é enviado apenas em memória na aba e protegido por HTTPS na hospedagem. As rotas de alteração exigem Bearer token.
