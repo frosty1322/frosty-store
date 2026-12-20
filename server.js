@@ -101,7 +101,7 @@ app.get('/api/health', (_req, res) => {
     service: 'FROST STORE backend',
     database: 'sqlite',
     catalog: 'server_managed',
-    payments: process.env.MP_ACCESS_TOKEN && process.env.MP_WEBHOOK_SECRET ? 'configured_but_requires_live_tests' : 'disabled_until_private_credentials_are_configured'
+    payments: process.env.MP_ACCESS_TOKEN && process.env.MP_WEBHOOK_SECRET && process.env.MP_WEBHOOK_URL ? 'configured_but_requires_live_tests' : 'disabled_until_private_credentials_are_configured'
   });
 });
 
@@ -335,7 +335,7 @@ app.get('/api/orders/:id/status', (req, res) => {
 
 app.get('/api/orders/:id/delivery',(req,res)=>{
   const order=db.prepare('SELECT status,access_token_hash FROM orders WHERE id=?').get(req.params.id);
-  const token=String(req.query.token||'');
+  const token=String(req.get('x-order-token')||'');
   const hash=crypto.createHash('sha256').update(token).digest('hex');
   const a=Buffer.from(hash),b=Buffer.from(order?.access_token_hash||'');
   if(!order||!order.access_token_hash||a.length!==b.length||!crypto.timingSafeEqual(a,b))return res.sendStatus(404);
