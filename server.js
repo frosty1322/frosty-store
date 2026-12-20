@@ -45,6 +45,8 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS idx_orders_status ON orders(status);
 `);
 
+const orderColumns = db.prepare('PRAGMA table_info(orders)').all().map(c => c.name);
+if (!orderColumns.includes('access_token_hash')) db.exec('ALTER TABLE orders ADD COLUMN access_token_hash TEXT');
 const seed = db.prepare('SELECT COUNT(*) AS n FROM products').get().n;
 if (!seed) {
   const insert = db.prepare('INSERT INTO products (id,name,category,price_cents,icon,description,stock) VALUES (?,?,?,?,?,?,?)');
@@ -65,6 +67,15 @@ app.use(express.static(__dirname, { dotfiles: 'deny', index: 'index.html' }));
 
 const cents = value => Math.round(Number(value) * 100);
 const money = value => (value / 100).toFixed(2);
+app.post('/api/admin/login',(req,res)=>{
+  const secret=process.env.FROST_ADMIN_TOKEN;
+  if(!secret)return res.status(503).json({error:'ADMIN_NOT_CONFIGURED'});
+  const supplied=String(req.body?.password||'');
+  const a=Buffer.from(supplied),b=Buffer.from(secret);
+  if(a.length!==b.length||!crypto.timingSafeEqual(a,b))return res.sendStatus(401);
+  res.json({ok:true});
+});
+
 const adminOnly = (req, res, next) => {
   const secret = process.env.FROST_ADMIN_TOKEN;
   if (!secret) return res.status(503).json({ error: 'ADMIN_NOT_CONFIGURED' });
@@ -150,6 +161,8 @@ app.post('/api/orders', (req, res) => {
     normalized.set(id, (normalized.get(id) || 0) + qty);
   }
   const orderId = crypto.randomUUID();
+  const accessToken = crypto.randomBytes(32).toString('hex');
+  const accessHash = crypto.createHash('sha256').update(accessToken).digest('hex');
   try {
     const create = db.transaction(() => {
       let total = 0;
@@ -165,13 +178,13 @@ app.post('/api/orders', (req, res) => {
         const changed = db.prepare('UPDATE products SET stock=stock-? WHERE id=? AND stock>=?').run(qty, product.id, qty);
         if (changed.changes !== 1) throw new Error('OUT_OF_STOCK');
       }
-      db.prepare('INSERT INTO orders(id,amount_cents,payer_email) VALUES(?,?,?)').run(orderId,total,email.trim().toLowerCase());
+      db.prepare('INSERT INTO orders(id,amount_cents,payer_email,access_token_hash) VALUES(?,?,?,?)').run(orderId,total,email.trim().toLowerCase(),accessHash);
       const addLine = db.prepare('INSERT INTO order_items(order_id,product_id,product_name,unit_price_cents,quantity) VALUES(?,?,?,?,?)');
       lines.forEach(({product,qty}) => addLine.run(orderId,product.id,product.name,product.price_cents,qty));
       return total;
     });
     const total = create();
-    res.status(201).json({ order_id: orderId, amount: Number(money(total)), currency: 'BRL', status: 'pending' });
+    res.status(201).json({ order_id: orderId, access_token: accessToken, amount: Number(money(total)), currency: 'BRL', status: 'pending' });
   } catch (err) {
     res.status(err.message === 'OUT_OF_STOCK' ? 409 : 400).json({ error: err.message === 'OUT_OF_STOCK' ? 'OUT_OF_STOCK' : 'ORDER_REJECTED' });
   }
@@ -290,6 +303,17 @@ app.get('/api/orders/:id/status', (req, res) => {
   const order = db.prepare('SELECT id,status,amount_cents,currency,created_at,paid_at FROM orders WHERE id=?').get(req.params.id);
   if (!order) return res.sendStatus(404);
   res.json({ ...order, amount: Number(money(order.amount_cents)), amount_cents: undefined });
+});
+
+
+app.get('/api/orders/:id/delivery',(req,res)=>{
+  const order=db.prepare('SELECT status,access_token_hash FROM orders WHERE id=?').get(req.params.id);
+  const token=String(req.query.token||'');
+  const hash=crypto.createHash('sha256').update(token).digest('hex');
+  const a=Buffer.from(hash),b=Buffer.from(order?.access_token_hash||'');
+  if(!order||!order.access_token_hash||a.length!==b.length||!crypto.timingSafeEqual(a,b))return res.sendStatus(404);
+  if(order.status!=='paid')return res.status(409).json({status:order.status,message:'Entrega disponível somente após confirmação.'});
+  res.status(409).json({status:'paid',message:'Pagamento confirmado. A entrega digital ainda precisa de estoque de códigos cadastrado.'});
 });
 
 const port = Number(process.env.PORT || 3000);
