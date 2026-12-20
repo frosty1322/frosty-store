@@ -48,7 +48,7 @@ Loja gamer em desenvolvimento. O backend usa Node.js, Express e SQLite para cat�
 
 ## Variáveis privadas
 
-- `FROST_ADMIN_TOKEN`: senha/token forte do painel.
+- `FROST_ADMIN_TOKEN`: token aleatório e privado do painel, com pelo menos 32 caracteres; tokens menores são recusados pelo backend.
 - `MP_ACCESS_TOKEN`: Access Token de teste do Mercado Pago (deve começar com `TEST-`).
 - `MP_WEBHOOK_SECRET`: segredo de assinatura dos Webhooks.
 - `MP_WEBHOOK_URL`: URL pública HTTPS do webhook, exatamente `/api/mercadopago/webhook`.
