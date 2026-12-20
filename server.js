@@ -591,7 +591,7 @@ app.post('/api/orders', rateLimit('create-order',15,15*60*1000), (req, res) => {
         total += unitPrice * qty;
         lines.push({ product, qty, digital, unit_price_cents: unitPrice });
       }
-      if (total < 1 || total > 1000000) throw new Error('INVALID_TOTAL');
+      if (total < 100 || total > 1000000) throw new Error('INVALID_TOTAL'); // AbacatePay Pix exige no mínimo R$ 1,00.
       let discount=0;
       if(couponCode){
         const coupon=db.prepare("SELECT * FROM coupons WHERE code=? AND active=1 AND used_count+reserved_count<max_uses AND (expires_at IS NULL OR expires_at>=date('now'))").get(couponCode);
@@ -608,7 +608,7 @@ app.post('/api/orders', rateLimit('create-order',15,15*60*1000), (req, res) => {
         const earned=db.prepare('SELECT COALESCE(SUM(points),0) AS n FROM points_ledger WHERE user_id=?').get(buyer.id).n;
         const spent=db.prepare("SELECT COALESCE(SUM(points),0) AS n FROM point_redemptions WHERE user_id=? AND status IN ('reserved','used')").get(buyer.id).n;
         const available=earned-spent;
-        const maxByTotal=Math.floor(Math.max(0,total-1)/100)*1000;
+        const maxByTotal=Math.floor(Math.max(0,total-100)/100)*1000;
         redeemedPoints=Math.min(requested,available,maxByTotal);
         if(redeemedPoints!==requested)throw new Error('INSUFFICIENT_POINTS');
         discount+=Math.floor(redeemedPoints/1000)*100;
